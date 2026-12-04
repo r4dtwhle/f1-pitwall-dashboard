@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Pit-Wall Replay — preview data</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b35; --text:#e6e8ec; --muted:#8a93a3; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, sans-serif; }
+  header { display:flex; gap:16px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  .tag { font-size:12px; color:var(--muted); border:1px solid var(--line); padding:3px 8px; border-radius:4px; }
+  #status { font-weight:600; padding:3px 10px; border-radius:4px; background:#1f7a3a; }
+  main { display:grid; grid-template-columns: 1fr 360px; gap:12px; padding:12px; height:calc(100vh - 110px); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  canvas { width:100%; height:100%; display:block; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { padding:4px 8px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; position:sticky; top:0; background:var(--panel); }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .sw { display:inline-block; width:4px; height:14px; vertical-align:middle; margin-right:6px; }
+  .tyre { display:inline-block; width:18px; height:18px; border-radius:50%; border:2px solid; text-align:center; font-size:10px; line-height:14px; font-weight:700; }
+  .out td { color:#555; }
+  #side { display:flex; flex-direction:column; }
+  #board { flex:1; overflow:auto; }
+  #weather { padding:8px 10px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; }
+  footer { display:flex; gap:12px; align-items:center; padding:0 18px; }
+  button, select { background:#222733; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:6px 12px; font:inherit; cursor:pointer; }
+  input[type=range] { flex:1; }
+  #clock { font-variant-numeric:tabular-nums; min-width:170px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="race">Memuat replay…</h1>
+  <span id="status">—</span>
+  <span class="tag" id="label"></span>
+  <span class="tag">Preview data, bukan dashboard final</span>
+</header>
+<main>
+  <div class="panel"><canvas id="map"></canvas></div>
+  <div class="panel" id="side">
+    <div id="board"><table><thead><tr><th>Pos</th><th>Driver</th><th>Gap</th><th>Tyre</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+    <div id="weather"></div>
+  </div>
+</main>
+<footer>
+  <button id="play">▶ Play</button>
+  <select id="speed"><option value="1">1×</option><option value="10" selected>10×</option><option value="30">30×</option><option value="60">60×</option></select>
+  <input type="range" id="seek" min="0" value="0">
+  <span id="clock"></span>
+</footer>
+<script>
+const params = new URLSearchParams(location.search);
+const SRC = params.get("file") || "../data/processed/2024_mexico_city_r/replay.json";
+const TYRE = { S:"#e8002d", M:"#ffd12e", H:"#f0f0f0", I:"#43b02a", W:"#0067ad", "?":"#777" };
+let R, frames, cur = 0, playing = false, last = null, bounds;
+const cv = document.getElementById("map"), ctx = cv.getContext("2d");
+
+fetch(SRC).then(r => r.json()).then(data => {
+  R = data; frames = data.frames;
+  document.getElementById("race").textContent = data.meta.race;
+  document.getElementById("label").textContent = data.meta.label;
+  document.getElementById("seek").max = frames.length - 1;
+  const xs = data.track_outline.map(p => p.x), ys = data.track_outline.map(p => p.y);
+  bounds = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  resize(); render(0);
+}).catch(e => { document.getElementById("race").textContent = "Gagal memuat " + SRC + " — " + e; });
+
+function resize() { const r = cv.getBoundingClientRect(); cv.width = r.width * devicePixelRatio; cv.height = r.height * devicePixelRatio; }
+addEventListener("resize", () => { resize(); render(cur); });
+
+function project(x, y) {
+  const pad = 40 * devicePixelRatio, W = cv.width - 2 * pad, H = cv.height - 2 * pad;
+  const s = Math.min(W / (bounds.x1 - bounds.x0), H / (bounds.y1 - bounds.y0));
+  const ox = pad + (W - s * (bounds.x1 - bounds.x0)) / 2, oy = pad + (H - s * (bounds.y1 - bounds.y0)) / 2;
+  return [ox + (x - bounds.x0) * s, cv.height - (oy + (y - bounds.y0) * s)];
+}
+
+function render(f) {
+  cur = f;
+  const i = Math.floor(f), a = f - i, F = frames[i], N = frames[Math.min(i + 1, frames.length - 1)];
+  // track
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.lineWidth = 10 * devicePixelRatio; ctx.strokeStyle = "#2c323e"; ctx.lineJoin = "round"; ctx.beginPath();
+  R.track_outline.forEach((p, k) => { const [x, y] = project(p.x, p.y); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.stroke();
+  // cars, interpolated between this tick and the next
+  const next = Object.fromEntries(N.cars.map(c => [c.drv, c]));
+  for (const c of [...F.cars].reverse()) {
+    if (c.x == null) continue;
+    const n = next[c.drv], x = n && n.x != null ? c.x + (n.x - c.x) * a : c.x, y = n && n.y != null ? c.y + (n.y - c.y) * a : c.y;
+    const [px, py] = project(x, y), col = R.meta.teams[c.drv]?.color || "#fff";
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, 7 * devicePixelRatio, 0, 7); ctx.fill();
+    ctx.fillStyle = "#e6e8ec"; ctx.font = `${11 * devicePixelRatio}px system-ui`; ctx.fillText(c.drv, px + 9 * devicePixelRatio, py - 6 * devicePixelRatio);
+  }
+  if (i === Math.floor(Number(document.getElementById("seek").dataset.i ?? -1))) return;
+  document.getElementById("seek").dataset.i = i; document.getElementById("seek").value = i;
+  // panels (only when the tick changes)
+  const st = document.getElementById("status"); st.textContent = F.track_status;
+  st.style.background = { GREEN:"#1f7a3a", SC:"#b8860b", VSC:"#b8860b", RED:"#a11", CHEQUERED:"#444" }[F.track_status] || "#444";
+  const m = Math.floor(F.clock_s / 60), s = Math.floor(F.clock_s % 60);
+  document.getElementById("clock").textContent = `Lap ${F.lap}/${R.meta.total_laps} · ${m}:${String(s).padStart(2, "0")}`;
+  document.getElementById("rows").innerHTML = F.cars.map(c => {
+    const gap = c.status === "out" ? "OUT" : c.laps_down ? `+${c.laps_down} LAP` : c.pos === 1 ? "Leader" : c.gap_leader != null ? "+" + c.gap_leader.toFixed(1) : "";
+    const col = R.meta.teams[c.drv]?.color || "#fff";
+    return `<tr class="${c.status === "out" ? "out" : ""}"><td class="num">${c.pos ?? ""}</td><td><span class="sw" style="background:${col}"></span>${c.drv}</td>
+      <td class="num">${gap}</td><td><span class="tyre" style="border-color:${TYRE[c.compound]};color:${TYRE[c.compound]}">${c.compound}</span> ${c.tyre_age ?? ""}</td>
+      <td>${c.in_pit ? "PIT" : ""}</td></tr>`;
+  }).join("");
+  const w = F.weather;
+  document.getElementById("weather").textContent = `Track ${w.track_temp}°C · Air ${w.air_temp}°C · Humidity ${w.humidity}% · Wind ${w.wind_speed} m/s · ${w.rain ? "Rain" : "Dry"}`;
+}
+
+function loop(ts) {
+  if (!playing) return;
+  if (last != null) {
+    const speed = Number(document.getElementById("speed").value);
+    const f = cur + (ts - last) / 1000 * speed / R.meta.tick_seconds;
+    if (f >= frames.length - 1) { render(frames.length - 1); toggle(); return; }
+    render(f);
+  }
+  last = ts; requestAnimationFrame(loop);
+}
+function toggle() {
+  playing = !playing; last = null;
+  document.getElementById("play").textContent = playing ? "❚❚ Pause" : "▶ Play";
+  if (playing) requestAnimationFrame(loop);
+}
+document.getElementById("play").onclick = toggle;
+document.getElementById("seek").oninput = e => render(Number(e.target.value));
+</script>
+</body>
+</html>
