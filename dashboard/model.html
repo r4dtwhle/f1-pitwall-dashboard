@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model prediksi lap time, Pit-Wall Replay</title>
+<meta name="description" content="Evaluasi model prediksi lap time berikutnya untuk semua Grand Prix 2024: akurasi per race, pembanding baseline, fitur yang paling berpengaruh dan prediksi vs aktual per pembalap.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@800&family=Albert+Sans:wght@400;500&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./dashboard.css">
+<link rel="stylesheet" href="./model.css">
+</head>
+<body>
+<noscript><p class="noscript">Halaman ini butuh JavaScript untuk menggambar grafik. Aktifkan JavaScript lalu muat ulang halaman.</p></noscript>
+
+<div class="state-overlay" id="state-error" role="alert" hidden>
+  <div class="state-card">
+    <h2>Hasil model belum ada</h2>
+    <p id="error-text">File data/processed/models/lap_time_model.json tidak ditemukan.</p>
+    <p>Latih modelnya dulu dari folder project (butuh Java 17+, sama seperti ETL Spark):</p>
+    <code>.venv\Scripts\python ml\lap_time_model.py</code>
+    <p>Lalu muat ulang halaman ini, atau <a href="./">kembali ke replay</a>.</p>
+  </div>
+</div>
+
+<div class="model-shell">
+  <header class="topbar">
+    <h1>Prediksi lap time</h1>
+    <span class="replay-label">Tahap 1 · dilatih dari musim 2024, diuji per race</span>
+    <div class="topbar-right"><a class="nav-link" id="to-replay" href="./">Kembali ke replay</a></div>
+  </header>
+
+  <main class="model-board">
+    <section class="panel m-kpi" aria-labelledby="h-kpi">
+      <div class="panel-head"><h2 id="h-kpi">Seberapa tepat?</h2><span class="note" id="kpi-note"></span></div>
+      <div class="kpis" id="kpis"></div>
+      <p class="method" id="method"></p>
+    </section>
+
+    <section class="panel m-race" aria-labelledby="h-race">
+      <div class="panel-head"><h2 id="h-race">Error per race</h2><span class="note">Rata-rata selisih absolut, detik. Lebih kecil lebih baik</span></div>
+      <div class="legend" aria-hidden="true">
+        <span><i class="sw sw-model"></i>Model</span><span><i class="sw sw-base"></i>Baseline "sama dengan lap terakhir"</span>
+      </div>
+      <div class="panel-body"><svg class="chart" id="per-race" role="img" aria-label="Error model dan baseline per race"></svg></div>
+    </section>
+
+    <section class="panel m-trace" aria-labelledby="h-trace">
+      <div class="panel-head">
+        <h2 id="h-trace">Prediksi vs aktual</h2>
+        <div class="picks">
+          <select class="pick" id="race-pick" aria-label="Pilih race"></select>
+          <select class="pick" id="drv-pick" aria-label="Pilih pembalap"></select>
+        </div>
+      </div>
+      <div class="legend" aria-hidden="true">
+        <span><i class="sw sw-actual"></i>Lap time aktual</span><span><i class="sw sw-model"></i>Prediksi (dibuat satu lap sebelumnya)</span>
+      </div>
+      <div class="panel-body"><svg class="chart" id="trace" role="img" aria-label="Lap time aktual dan prediksi per lap untuk pembalap dipilih"></svg></div>
+      <p class="note-line" id="trace-note"></p>
+    </section>
+
+    <section class="panel m-imp" aria-labelledby="h-imp">
+      <div class="panel-head"><h2 id="h-imp">Fitur paling berpengaruh</h2><span class="note">Feature importance dari model akhir</span></div>
+      <div class="panel-body"><svg class="chart" id="importance" role="img" aria-label="Kepentingan tiap fitur di model"></svg></div>
+    </section>
+
+    <section class="panel m-hist" aria-labelledby="h-hist">
+      <div class="panel-head"><h2 id="h-hist">Sebaran error</h2><span class="note">Prediksi dikurangi aktual, detik</span></div>
+      <div class="panel-body"><svg class="chart" id="hist" role="img" aria-label="Histogram error prediksi"></svg></div>
+    </section>
+
+    <section class="panel m-comp" aria-labelledby="h-comp">
+      <div class="panel-head"><h2 id="h-comp">Per jenis ban</h2><span class="note">MAE, detik</span></div>
+      <div class="table-wrap"><table class="data" id="per-comp">
+        <thead><tr><th>Ban</th><th class="r">Lap</th><th class="r">Model</th><th class="r">Lap terakhir</th><th class="r">Pace</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+  </main>
+</div>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<script src="./model.js" defer></script>
+</body>
+</html>

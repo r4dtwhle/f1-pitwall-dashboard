@@ -4,6 +4,7 @@
  *   replay.json                 frames every TICK seconds + per-lap table + stints + pit stops + race control
  *   analytics/degradation.json  optional: tyre degradation per stint (analytics/tyre_degradation.py)
  *   analytics/pit_analysis.json optional: pit loss per stop (analytics/pit_stops.py)
+ *   analytics/lap_predictions.json optional: next-lap prediction per car (ml/lap_time_model.py)
  * Everything shown is derived from data up to the current replay time: sector colours, best laps,
  * battles and the pit window never look ahead. The pit window is a scenario from the measured pit
  * loss, not a forecast. The replay is historical data played as a simulated stream, not live.
@@ -64,6 +65,7 @@
   getJson(DATA_DIR + "races.json").catch(() => null)
     .then((index) => {
       const slug = params.get("race") || (index && index.default) || DEFAULT_RACE;
+      S.slug = slug;
       const dir = `${DATA_DIR}${slug}/`, src = params.get("file") || dir + "replay.json";
       fillRaceSelect(index, slug);
       $("loading-src").textContent = src.split("/").slice(-2).join("/");
@@ -72,11 +74,12 @@
         throw new Error(`${entry.name} belum diproses (data/processed/${slug}/replay.json belum ada).`);
       }
       return Promise.all([getJson(src), getJson(dir + "analytics/degradation.json").catch(() => null),
-        getJson(dir + "analytics/pit_analysis.json").catch(() => null)]);
+        getJson(dir + "analytics/pit_analysis.json").catch(() => null),
+        getJson(dir + "analytics/lap_predictions.json").catch(() => null)]);
     })
-    .then(([R, deg, pit]) => {
+    .then(([R, deg, pit, pred]) => {
       if (!R.frames || !R.frames.length) throw new Error("File replay tidak berisi frame (kosong).");
-      S.R = R; S.frames = R.frames; S.deg = deg; S.pit = pit;
+      S.R = R; S.frames = R.frames; S.deg = deg; S.pit = pit; S.pred = pred;
       prepare();
       buildStatic();
       readHash();
@@ -565,10 +568,36 @@
         <div><dt>Ban</dt><dd>${TYRE_NAME[c.compound]} ${c.tyre_age ?? ""}<small>stint ${stint ? stint.stint : "–"}</small></dd></div>
         <div><dt>Lap akhir</dt><dd>${fmtLap(last && last.v)}</dd></div>
         <div><dt>Terbaik</dt><dd>${fmtLap(T.pbLap[drv])}</dd></div>
+        ${predictionRow(drv, done)}
         <div class="wide"><dt>Tren 3 lap</dt><dd>${trend}<small>Deskriptif dari data, bukan prediksi</small></dd></div>
         <div class="wide"><dt>Degradasi ban</dt><dd>${degText}<small>${degSub}</small></dd></div>
         <div class="wide"><dt>Pit stop</dt><dd>${stops.length ? stops.map(escapeHtml).join(" · ") : "Belum pit"}</dd></div>
       </dl>`;
+  }
+
+  // ---------------------------------------------------------------- prediction (Stage 1 model)
+  // a prediction for lap L+1 is made from data up to the end of lap L, so it is shown once lap L is done
+  function predictionRow(drv, done) {
+    if (!S.pred || !S.pred.cars[drv]) return "";
+    const F = S.pred.fields, rows = S.pred.cars[drv];
+    const at = (lap) => rows.find((r) => r[F.indexOf("lap")] === lap);
+    const now = at(done), prev = at(done - 1);
+    const label = `<dt>Prediksi model <a class="model-link" href="./model.html?race=${encodeURIComponent(S.slug)}&drv=${drv}">cara kerja</a></dt>`;
+    let main, sub;
+    if (now && !now[F.indexOf("neutral")]) {
+      const p1 = now[F.indexOf("p1")], p5 = now[F.indexOf("p" + S.pred.horizon)];
+      main = `Lap ${done + 1}: ${fmtLap(p1)}`;
+      sub = `${S.pred.horizon} lap ke depan ${fmtGap(p5 - p1, 2)} s jika tetap di ban ini`;
+    } else if (now) {
+      main = "Ditahan selama SC/VSC"; sub = "Lap di belakang safety car tidak diprediksi";
+    } else {
+      main = "—"; sub = "Butuh 2 lap bersih di stint ini";
+    }
+    if (prev && prev[F.indexOf("actual_next")] != null) {
+      const p = prev[F.indexOf("p1")], a = prev[F.indexOf("actual_next")];
+      sub += ` · lap ${done}: prediksi ${fmtLap(p)}, aktual ${fmtLap(a)} (${fmtGap(p - a, 2)} s)`;
+    }
+    return `<div class="wide predict">${label}<dd>${main}<small>${sub}</small></dd></div>`;
   }
 
   // ---------------------------------------------------------------- battle

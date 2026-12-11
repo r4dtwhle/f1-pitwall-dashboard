@@ -18,10 +18,12 @@ strategi ban, race trace, cuaca, serta race control ikut ter-update. Race utama 
     etl/build_frames_spark.py    output sama persis, diproses dengan Apache Spark   (ETL PySpark)
 [C]                              ->  data/processed/<race>/replay.json             (serving layer)
 [D] analytics/*.py               laps_clean  ->  degradasi ban, biaya pit stop      (analitik)
+[F] ml/lap_time_model.py         semua race  ->  prediksi lap time (Spark MLlib)   (prediksi, Tahap 1)
 [E] dashboard/index.html         baca replay.json + hasil analitik  ->  replay di browser
+    dashboard/model.html         evaluasi model prediksi
 ```
 
-Semua komputasi berat ada di [B] dan [D]. Dashboard hanya membaca JSON yang sudah jadi lalu memutarnya.
+Semua komputasi berat ada di [B], [D] dan [F]. Dashboard hanya membaca JSON yang sudah jadi lalu memutarnya.
 
 ## Struktur folder
 
@@ -34,7 +36,9 @@ Semua komputasi berat ada di [B] dan [D]. Dashboard hanya membaca JSON yang suda
 | `etl/build_frames_spark.py` | ETL yang sama di Apache Spark (PySpark), output identik |
 | `analytics/tyre_degradation.py` | Degradasi ban per stint dan per compound (regresi, koreksi bahan bakar) |
 | `analytics/pit_stops.py` | Waktu yang hilang per pit stop, penalti yang dijalani, dan analisis undercut/overcut |
+| `ml/lap_time_model.py` | Model prediksi lap time berikutnya (Spark MLlib), dilatih dan diuji per race untuk seluruh musim |
 | `dashboard/index.html` | Dashboard Pit-Wall Replay (HTML/CSS/JS tanpa framework) |
+| `dashboard/model.html` | Halaman evaluasi model prediksi |
 | `dashboard/preview.html` | Halaman cek data sederhana, untuk debugging `replay.json` |
 | `docs/screenshots/` | Screenshot cadangan untuk demo |
 | `data/` | Hasil pipeline (tidak di-commit, dibuat ulang dengan script) |
@@ -121,7 +125,7 @@ Panel:
 |---|---|
 | Track map | Semua mobil bergerak di sirkuit; klik mobil untuk mengikutinya |
 | Timing tower | Posisi, ±grid, ban + umur, jumlah pit, sektor S1–S3, lap terakhir, lap terbaik, gap ke leader, interval ke depan, tren interval 3 lap, speed trap. Ungu = tercepat keseluruhan, hijau = terbaik pribadi, redup = sektor dari lap sebelumnya |
-| Pembalap dipilih | Ringkasan pembalap yang diikuti: posisi, gap, ban, lap terakhir/terbaik, tren, degradasi ban stint ini, pit stop |
+| Pembalap dipilih | Ringkasan pembalap yang diikuti: posisi, gap, ban, lap terakhir/terbaik, prediksi lap berikutnya dari model (lihat bagian Prediksi), tren, degradasi ban stint ini, pit stop |
 | Battle | Pasangan dengan interval di bawah 2,5 s: status (< 1 s, mendekat, stabil, menjauh), tren s/lap, ban kedua mobil, selisih speed trap |
 | Race trace | Gap ke leader per lap, periode Safety Car diarsir |
 | Pit window | Skenario: kalau pembalap dipilih masuk pit sekarang, di posisi berapa ia keluar (pakai biaya pit stop terukur ±22,3 s). Bukan prediksi |
@@ -140,6 +144,69 @@ Kontrol:
 - Klik baris timing tower, mobil di peta, garis race trace, baris battle/pit stop, atau baris strategi untuk mengikuti pembalap lain
 - Race dan posisi replay tersimpan di URL, misalnya `http://localhost:8765/dashboard/?race=2024_monaco_r#drv=LEC&t=600`.
   Tanpa `?race=` dashboard membuka Mexico City, misalnya `http://localhost:8765/dashboard/#drv=VER&t=1265` (bisa dipakai saat demo untuk langsung ke momen tertentu)
+
+## Prediksi Tahap 1: lap time berikutnya
+
+Pertanyaan yang dijawab: di akhir tiap lap, berapa lap time mobil ini di lap berikutnya?
+
+```powershell
+.venv\Scripts\python ml\lap_time_model.py     # ±12 menit, butuh Java 17+ seperti ETL Spark
+```
+
+Script ini membaca `laps_processed.parquet` semua race yang sudah diproses. Hasilnya ditulis ke
+`data/processed/models/lap_time_model.json` (evaluasi) dan `data/processed/<race>/analytics/lap_predictions.json`
+(prediksi per mobil per lap untuk replay).
+
+**Cara kerja**
+
+- Satu baris = satu mobil di akhir lap L. Lap L+1 dinilai kalau lap hijau yang bersih: tanpa SC/VSC, bukan lap
+  pit, bukan lap 1, dan masih di stint yang sama.
+- Target: koreksi dalam persen terhadap lap bersih terakhir. Karena skalanya persen, satu model bisa dipakai untuk
+  Monaco (±75 s) maupun Spa (±105 s).
+- Fitur hanya dari data sampai akhir lap L:
+  - umur ban dan lap ke- dalam stint;
+  - progres race dan sisa lap (proksi bahan bakar);
+  - selisih lap terakhir terhadap pace;
+  - tren pace 5 lap;
+  - jarak ke mobil depan;
+  - hujan, ban basah, dan lap sejak SC/VSC.
+- Model: Spark MLlib `GBTRegressor` (30 pohon, kedalaman 4, loss absolut agar tidak terseret lap aneh karena
+  traffic atau kesalahan).
+- Validasi: 4-fold cross-validation dikelompokkan per race. Setiap race diprediksi oleh model yang tidak pernah
+  melihat race itu.
+
+**Hasil (24 race, 21.253 lap dinilai)**
+
+| | Error rata-rata (MAE) |
+|---|---|
+| Model | **0,462 s** (76% prediksi meleset ≤ 0,5 s) |
+| Baseline "sama dengan lap terakhir" | 0,482 s |
+| Baseline "sama dengan pace saat ini" (median 3 lap bersih) | 0,531 s |
+
+- Model mengalahkan baseline terbaik di 18 dari 24 race. Di Mexico City errornya 0,37 s (baseline 0,40 s).
+- Per ban: Soft 0,41 s, Medium 0,45 s, Hard 0,41 s. Di ban Intermediate model kalah tipis (0,95 vs 0,93 s),
+  karena lintasan yang makin kering berubah lebih cepat dari yang bisa dipelajari.
+- Fitur paling berpengaruh: selisih lap terakhir (37%), progres race (13%), tren pace (10%). Umur ban hanya 4%,
+  karena di dalam satu stint efek bahan bakar yang berkurang hampir menutupi keausan ban.
+- Keunggulannya kecil (±4%), karena lap time dari lap ke lap memang sangat stabil. Karena itu model selalu
+  dibandingkan dengan baseline, bukan hanya dilaporkan angkanya.
+- Versi pertama memakai suhu udara dan lintasan sebagai fitur, dan hasilnya lebih buruk dari baseline (0,70 s).
+  Pohon keputusan memakai suhu untuk mengenali sirkuit, lalu gagal di race yang belum pernah dilihat. Fitur yang
+  "menamai" race kemudian dibuang.
+
+**Di dashboard**
+
+- Panel *Pembalap dipilih* di replay menampilkan baris **Prediksi model**:
+  - lap time yang diprediksi untuk lap berikutnya;
+  - proyeksi 5 lap ke depan kalau tetap di ban yang sama (kasar: fitur lain ditahan tetap);
+  - prediksi lap sebelumnya dibanding aktualnya.
+- Saat SC/VSC model tidak memprediksi.
+- **http://localhost:8765/dashboard/model.html** berisi:
+  - akurasi model vs baseline;
+  - error per race (klik untuk memilih race);
+  - grafik prediksi vs aktual per pembalap;
+  - feature importance, sebaran error, dan error per jenis ban.
+- Kedua halaman saling bertaut dan memakai `?race=` yang sama.
 
 ## Format data `replay.json`
 
@@ -186,6 +253,8 @@ Grafik dan tabel lengkap dibuat di `data/processed/2024_mexico_city_r/analytics/
   belum memuat penalti SAI pasca-race; data stationary pit kosong di awal musim; di race basah (Montréal, São Paulo)
   "degradasi" Intermediate bisa negatif karena lintasan makin kering, bukan karena ban membaik.
 - Biaya pit "normal" per race tidak memakai stop di bawah SC/VSC/red flag, penalti, atau stop yang jauh dari median.
+- Prediksi Tahap 1 hanya satu lap ke depan. Proyeksi 5 lap di dashboard menahan fitur lain tetap, jadi itu
+  gambaran kasar, bukan prediksi strategi. Model pit window (Tahap 2) belum dibuat.
 - Untuk satu balapan Spark lebih lambat dari pandas (±40 s vs ±6 s) karena biaya start JVM dan shuffle; keunggulannya
   baru terasa saat data bertambah (banyak balapan atau satu musim), karena kodenya sudah terpartisi per pembalap.
 
@@ -200,6 +269,8 @@ Untuk berjaga kalau demo langsung bermasalah (`docs/screenshots/`, 1440×900):
 | `03_ver_penalti_pit.png` | VER keluar pit setelah penalti 20 s, P15 | `#drv=VER&t=1265` |
 | `04_lap45_strategi.png` | Lap 45, LEC mendekati SAI 0,35 s/lap | `#drv=LEC&t=1942` |
 | `05_finish.png` | Bendera finis, SAI menang | `#drv=SAI&t=3065` |
+| `06_model_prediksi.png` | Halaman evaluasi model, LEC di Mexico City | `model.html?race=2024_mexico_city_r&drv=LEC` |
+| `07_replay_prediksi.png` | Prediksi lap 44 di panel pembalap dipilih | `#drv=LEC&t=1942` |
 
 ## Tim
 

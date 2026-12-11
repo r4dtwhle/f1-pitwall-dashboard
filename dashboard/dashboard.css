@@ -351,3 +351,8 @@ button { cursor: pointer; }
   .seek { grid-column: 1 / -1; }
   .keys { display: none; }
 }
+
+/* ---- prediction row in the focus panel (Stage 1 model) ------------------------------ */
+.facts .predict dd { color: var(--color-accent); }
+.model-link { margin-left: var(--space-3xs); color: var(--color-ink-2); font-size: var(--text-xs); text-underline-offset: 2px; }
+.model-link:hover { color: var(--color-ink); }
