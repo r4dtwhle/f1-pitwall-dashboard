@@ -1,0 +1,144 @@
+# F1 Pit-Wall Replay — Kelompok 12
+
+Final project Analisis Big Data (SD234505), ITS. Pipeline data balapan Formula 1 dari data mentah sampai
+dashboard bergaya *pit-wall*: tombol **Play** memutar ulang satu balapan (Mexico City GP 2024) seolah datanya
+mengalir, mobil bergerak di peta sirkuit, dan klasemen, strategi ban, race trace, cuaca, serta race control ikut
+ter-update.
+
+> **Replay data historis — simulasi stream, bukan live.** Semua data berasal dari balapan yang sudah selesai dan
+> diputar ulang. Pendekatan project ini deskriptif/diagnostik, tanpa model prediksi.
+
+![Dashboard saat VER menjalani penalti 20 detik di pit stop lap 26](docs/screenshots/03_ver_penalti_pit.png)
+
+## Alur pipeline
+
+```
+[A] ingestion/fetch_race.py      OpenF1 API  ->  data/raw/<race>/*.parquet          (akuisisi)
+[B] etl/build_frames.py          raw  ->  per-lap table + frames tiap 2 detik      (ETL, sinkronisasi waktu)
+[C]                              ->  data/processed/<race>/replay.json             (serving layer)
+[D] analytics/*.py               laps_clean  ->  degradasi ban, biaya pit stop      (analitik)
+[E] dashboard/index.html         baca replay.json + hasil analitik  ->  replay di browser
+```
+
+Semua komputasi berat ada di [B] dan [D]. Dashboard hanya membaca JSON yang sudah jadi lalu memutarnya.
+
+## Struktur folder
+
+| Folder / file | Isi |
+|---|---|
+| `config.py` | Balapan yang dipakai (`RACE_YEAR`, `RACE_NAME`), interval frame (`TICK_SECONDS = 2`), lokasi folder data |
+| `ingestion/fetch_race.py` | Menarik drivers, laps, stints, pit, position, intervals, weather, race control, dan posisi X/Y mobil (~3,7 Hz) dari OpenF1 |
+| `etl/build_frames.py` | Cleaning, kolom turunan per lap, sinkronisasi semua mobil ke satu jam acuan, lalu menulis `replay.json` |
+| `analytics/tyre_degradation.py` | Degradasi ban per stint dan per compound (regresi, koreksi bahan bakar) |
+| `analytics/pit_stops.py` | Waktu yang hilang per pit stop, penalti yang dijalani, dan analisis undercut/overcut |
+| `dashboard/index.html` | Dashboard Pit-Wall Replay (HTML/CSS/JS tanpa framework) |
+| `dashboard/preview.html` | Halaman cek data sederhana, untuk debugging `replay.json` |
+| `docs/screenshots/` | Screenshot cadangan untuk demo |
+| `data/` | Hasil pipeline (tidak di-commit, dibuat ulang dengan script) |
+
+## Sumber data
+
+**OpenF1 API** (`https://api.openf1.org/v1`), gratis dan tanpa API key untuk data historis 2023 ke atas.
+FastF1 awalnya direncanakan, tapi sejak versi 3.10 data timing dan posisinya butuh login akun F1TV berbayar,
+jadi pipeline memakai OpenF1. Mexico City GP 2024 = `session_key 9625`.
+
+## Instalasi
+
+Butuh Python 3.12 dan koneksi internet (untuk tarikan data pertama).
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+## Menjalankan pipeline
+
+Jalankan dari folder project, berurutan:
+
+```powershell
+.venv\Scripts\python ingestion\fetch_race.py        # ±3-5 menit pertama kali, selanjutnya pakai cache
+.venv\Scripts\python etl\build_frames.py            # ±10 detik
+.venv\Scripts\python analytics\tyre_degradation.py  # opsional, panel degradasi + grafik
+.venv\Scripts\python analytics\pit_stops.py         # opsional, panel pit stop + grafik
+```
+
+Respons API disimpan di `data/cache/openf1/`, jadi menjalankan ulang tidak menarik data lagi.
+
+## Membuka dashboard
+
+Dashboard harus dibuka lewat server lokal (browser memblokir pembacaan JSON kalau file HTML dibuka langsung):
+
+```powershell
+.venv\Scripts\python -m http.server 8765
+```
+
+Lalu buka **http://localhost:8765/dashboard/** di Chrome atau Edge. Tampilan penuh butuh layar minimal 1200 px;
+di layar lebih kecil panel tersusun ke bawah.
+
+Kontrol:
+
+- **Play / Pause**, atau tombol **Spasi**
+- Kecepatan **1×, 5×, 10×, 30×, 60×** (10× = satu lap ±8 detik)
+- Slider waktu untuk lompat ke titik mana pun; strip di atasnya menandai periode Safety Car, tiap 10 lap, dan pit stop pembalap terpilih
+- **Panah kiri/kanan** untuk pindah satu lap
+- Klik baris klasemen, mobil di peta, garis race trace, atau baris strategi ban untuk mengikuti pembalap lain
+- Toggle **Ke leader / Ke depan** untuk kolom gap di klasemen
+- Posisi replay tersimpan di URL, misalnya `http://localhost:8765/dashboard/#drv=VER&t=1265` (bisa dipakai saat demo untuk langsung ke momen tertentu)
+
+## Format data `replay.json`
+
+```jsonc
+{
+  "meta": { "race", "total_laps", "tick_seconds", "drivers", "teams", "grid", "fastest_lap", "label" },
+  "track_outline": [{ "x", "y" }],              // dari lap tercepat, untuk menggambar sirkuit
+  "frames": [{                                  // satu per 2 detik, semua mobil pada jam yang sama
+    "t", "clock_s", "lap", "track_status",
+    "cars": [{ "drv", "x", "y", "pos", "compound", "tyre_age", "gap_leader", "laps_down", "in_pit", "lap", "status" }],
+    "weather": { "track_temp", "air_temp", "humidity", "wind_speed", "rain" }
+  }],
+  "messages": [{ "t", "lap", "category", "message" }],   // race control
+  "laps": { "<DRV>": [[lap, end_tick, pos, gap_to_leader, lap_time, compound, pit_in, pit_out]] },
+  "stints": [{ "drv", "stint", "compound", "lap_start", "lap_end", "tyre_age_start" }]
+}
+```
+
+`replay_sample.json` berisi format yang sama untuk lap 1–5 saja (±1 MB), untuk pengembangan front-end.
+
+## Hasil analisis (Mexico City GP 2024)
+
+| Temuan | Angka |
+|---|---|
+| Degradasi ban Medium (dikoreksi bahan bakar) | +0,080 s per lap umur ban (95% CI 0,073–0,086) |
+| Degradasi ban Hard | +0,037 s per lap (95% CI 0,035–0,040) |
+| Soft | Terlalu sedikit data (6 lap) |
+| Waktu hilang per pit stop normal | ±22,3 s (19,7–24,8 s), diam di boks ±2,9 s |
+| Pit stop terlama | VER lap 26: 42,8 s, termasuk penalti 20 s, turun P3 ke P15 |
+| Undercut/overcut | Tidak ada battle (selisih ≤3,5 s) yang urutannya berubah karena pit stop, selain karena penalti |
+
+Grafik dan tabel lengkap dibuat di `data/processed/2024_mexico_city_r/analytics/`.
+
+## Keterbatasan
+
+- Satu balapan saja; temuan belum tentu berlaku untuk sirkuit lain.
+- Efek bahan bakar memakai asumsi konstan 0,055 s/lap; efek lintasan yang makin cepat belum dipisahkan.
+- Feed posisi resmi OpenF1 kadang terlambat beberapa detik dibanding gap di sekitar pit stop, sehingga urutan
+  klasemen sesaat bisa tidak cocok dengan gap.
+- ETL masih memakai pandas; versi PySpark untuk tahap yang sama bisa ditambahkan tanpa mengubah format output.
+
+## Screenshot cadangan demo
+
+Untuk berjaga kalau demo langsung bermasalah (`docs/screenshots/`, 1440×900):
+
+| File | Momen | Buka langsung |
+|---|---|---|
+| `01_start_lap1.png` | Detik ke-16 setelah start, mobil masih rapat | `#drv=SAI&t=8` |
+| `02_safety_car.png` | Safety Car lap 3 setelah insiden ALB dan TSU | `#drv=VER&t=150` |
+| `03_ver_penalti_pit.png` | VER keluar pit setelah penalti 20 s, P15 | `#drv=VER&t=1265` |
+| `04_lap45_strategi.png` | Lap 45, LEC mendekati SAI 0,35 s/lap | `#drv=LEC&t=1942` |
+| `05_finish.png` | Bendera finis, SAI menang | `#drv=SAI&t=3065` |
+
+## Tim
+
+- **Radithya** — Data Engineer: akuisisi, ETL, `frames`/`replay.json`
+- **Juan** — Strategy Analyst: aturan cleaning dan analitik (degradasi, pit stop)
+- **Desno** — BI/Dashboard Lead: replay engine dan visual pit-wall

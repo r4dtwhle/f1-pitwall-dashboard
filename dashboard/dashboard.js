@@ -380,7 +380,8 @@
 
     // descriptive trend: change of the interval to the car ahead over the last 3 completed laps
     let trend = "Belum cukup data";
-    if (done >= 4) {
+    if (c.pos === 1) trend = "Memimpin, tidak ada mobil di depan";
+    else if (done >= 4) {
       const now = intervalAt(drv, done), before = intervalAt(drv, done - 3);
       if (now && before && now.ahead === before.ahead) {
         const rate = (before.v - now.v) / 3;
@@ -556,7 +557,7 @@
       }
       const lastRow = (S.R.laps[S.sel] || []).filter((r) => r[0] <= done && r[3] != null).pop();
       if (lastRow) {
-        svgEl("text", { x: Math.min(x(lastRow[0]) + 6, W - m.r - 24), y: y(lastRow[3]) - 6, style: "fill: var(--color-ink); font: 800 12px var(--font-display)" }, svg).textContent = S.sel;
+        svgEl("text", { x: Math.min(x(lastRow[0]) + 6, W - m.r - 24), y: Math.max(m.t + 12, y(lastRow[3]) - 6), style: "fill: var(--color-ink); font: 800 12px var(--font-display)" }, svg).textContent = S.sel;
       }
     }
     $("trace-note").textContent = `Gap ke leader per lap, ${S.sel} disorot, maks +${TRACE_MAX_GAP} s`;
