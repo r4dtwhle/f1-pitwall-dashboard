@@ -273,21 +273,24 @@ def main() -> None:
     t0 = float(laps.loc[laps["lap_number"] == 1, "t_start"].min())  # lights out
     status_tl = track_status_timeline(rc[rc["t"] >= t0 - 60])
 
-    # ---- per-lap tables ----------------------------------------------------
     laps = process_laps(laps, stints, pit, position, drivers, status_tl, t0)
-    laps.drop(columns=[c for c in laps.columns if c.startswith("segments_")]).to_parquet(
-        out / "laps_processed.parquet", index=False)
-    clean_laps = laps[laps["is_green"] & ~laps["is_pit_lap"] & laps["lap_duration"].notna()
-                      & (laps["lap_number"] > 1)]
-    clean_laps.drop(columns=[c for c in laps.columns if c.startswith("segments_")]).to_parquet(
-        out / "laps_clean.parquet", index=False)
-
-    # ---- frames -------------------------------------------------------------
     frames, frames_long = build_frames(laps, location, position, intervals, pit, weather,
                                        status_tl, drivers, t0, tick)
+    outline, best = track_outline(laps, location)
+    write_outputs(out, laps, frames, frames_long, outline, best, drivers, rc, meta, status_tl, t0, tick)
+
+
+def write_outputs(out, laps, frames, frames_long, outline, best, drivers, rc, meta, status_tl, t0, tick,
+                  engine="pandas"):
+    """Serving layer shared by the pandas and the Spark ETL: Parquet tables + replay JSON."""
+    out.mkdir(parents=True, exist_ok=True)
+    laps = laps.drop(columns=[c for c in laps.columns if c.startswith("segments_")])
+    laps.to_parquet(out / "laps_processed.parquet", index=False)
+    clean_laps = laps[laps["is_green"] & ~laps["is_pit_lap"] & laps["lap_duration"].notna()
+                      & (laps["lap_number"] > 1)]
+    clean_laps.to_parquet(out / "laps_clean.parquet", index=False)
     frames_long.to_parquet(out / "frames.parquet", index=False)
 
-    outline, best = track_outline(laps, location)
     final_order = [c["drv"] for c in frames[-1]["cars"]]
     teams = {r.name_acronym: {"team": r.team_name, "color": f"#{r.team_colour}" if r.team_colour else None,
                               "number": int(r.driver_number), "name": r.full_name}
@@ -301,6 +304,7 @@ def main() -> None:
         "fastest_lap": {"drv": best["driver"], "lap": int(best["lap_number"]),
                         "time_s": round(float(best["lap_duration"]), 3)},
         "source": meta.get("source", "OpenF1"),
+        "etl_engine": engine,
         "label": LABEL,
     }
 
@@ -336,7 +340,7 @@ def main() -> None:
     sample = [f for f in frames if f["lap"] <= config.SAMPLE_LAPS]
     sample_mb = dump(out / "replay_sample.json", sample)
 
-    print(f"Saved to {out}")
+    print(f"Saved to {out}  (ETL engine: {engine})")
     print(f"  laps_processed : {len(laps):,} rows   laps_clean: {len(clean_laps):,} rows")
     print(f"  frames         : {len(frames):,} ticks x {len(per_drv := replay_meta['drivers'])} cars "
           f"(every {tick}s = {len(frames) * tick / 60:.0f} min of race)")

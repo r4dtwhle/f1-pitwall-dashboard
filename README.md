@@ -14,7 +14,8 @@ ter-update.
 
 ```
 [A] ingestion/fetch_race.py      OpenF1 API  ->  data/raw/<race>/*.parquet          (akuisisi)
-[B] etl/build_frames.py          raw  ->  per-lap table + frames tiap 2 detik      (ETL, sinkronisasi waktu)
+[B] etl/build_frames.py          raw  ->  per-lap table + frames tiap 2 detik      (ETL pandas, sinkronisasi waktu)
+    etl/build_frames_spark.py    output sama persis, diproses dengan Apache Spark   (ETL PySpark)
 [C]                              ->  data/processed/<race>/replay.json             (serving layer)
 [D] analytics/*.py               laps_clean  ->  degradasi ban, biaya pit stop      (analitik)
 [E] dashboard/index.html         baca replay.json + hasil analitik  ->  replay di browser
@@ -28,7 +29,8 @@ Semua komputasi berat ada di [B] dan [D]. Dashboard hanya membaca JSON yang suda
 |---|---|
 | `config.py` | Balapan yang dipakai (`RACE_YEAR`, `RACE_NAME`), interval frame (`TICK_SECONDS = 2`), lokasi folder data |
 | `ingestion/fetch_race.py` | Menarik drivers, laps, stints, pit, position, intervals, weather, race control, dan posisi X/Y mobil (~3,7 Hz) dari OpenF1 |
-| `etl/build_frames.py` | Cleaning, kolom turunan per lap, sinkronisasi semua mobil ke satu jam acuan, lalu menulis `replay.json` |
+| `etl/build_frames.py` | Cleaning, kolom turunan per lap, sinkronisasi semua mobil ke satu jam acuan, lalu menulis `replay.json` (pandas) |
+| `etl/build_frames_spark.py` | ETL yang sama di Apache Spark (PySpark), output identik |
 | `analytics/tyre_degradation.py` | Degradasi ban per stint dan per compound (regresi, koreksi bahan bakar) |
 | `analytics/pit_stops.py` | Waktu yang hilang per pit stop, penalti yang dijalani, dan analisis undercut/overcut |
 | `dashboard/index.html` | Dashboard Pit-Wall Replay (HTML/CSS/JS tanpa framework) |
@@ -44,7 +46,8 @@ jadi pipeline memakai OpenF1. Mexico City GP 2024 = `session_key 9625`.
 
 ## Instalasi
 
-Butuh Python 3.12 dan koneksi internet (untuk tarikan data pertama).
+Butuh Python 3.12 dan koneksi internet (untuk tarikan data pertama). ETL versi Spark juga butuh Java 17 atau lebih
+baru dengan `JAVA_HOME` terisi.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -57,12 +60,29 @@ Jalankan dari folder project, berurutan:
 
 ```powershell
 .venv\Scripts\python ingestion\fetch_race.py        # ±3-5 menit pertama kali, selanjutnya pakai cache
-.venv\Scripts\python etl\build_frames.py            # ±10 detik
+.venv\Scripts\python etl\build_frames.py            # ±6 detik (pandas)
+.venv\Scripts\python etl\build_frames_spark.py      # atau: versi Spark, ±40 detik, output sama
 .venv\Scripts\python analytics\tyre_degradation.py  # opsional, panel degradasi + grafik
 .venv\Scripts\python analytics\pit_stops.py         # opsional, panel pit stop + grafik
 ```
 
 Respons API disimpan di `data/cache/openf1/`, jadi menjalankan ulang tidak menarik data lagi.
+
+## ETL dengan Apache Spark
+
+`etl/build_frames_spark.py` mengerjakan tahap [B] dengan Spark DataFrame, tanpa Python UDF, lalu menulis file yang
+sama persis lewat fungsi output yang dipakai bersama versi pandas:
+
+| Tahap | Operasi Spark |
+|---|---|
+| Tabel per lap | Window function (`lead`, carry-forward stint), *range join* lap × stint, *as-of join* posisi, `min` per lap untuk gap, *overlap join* dengan periode Safety Car |
+| Sinkronisasi waktu | Tabel tick (satu baris per 2 detik) × 20 pembalap; interpolasi X/Y dari ±516 ribu titik lokasi dengan window maju dan mundur; *as-of join* posisi, gap, jumlah lap, cuaca, status lintasan; *range join* interval pit lane |
+| Serving layer | Hasil ±61 ribu baris dikumpulkan lalu ditulis sebagai Parquet + `replay.json` |
+
+Validasi terhadap versi pandas: semua kolom per lap dan per tick identik (posisi, gap, ban, pit, status, cuaca,
+stint); hanya 3 dari 122.640 nilai X/Y berbeda 1 satuan karena aturan pembulatan .5 yang berbeda.
+Opsi `--out <folder>` menulis ke folder lain untuk perbandingan. Peringatan `winutils.exe` saat Spark start di
+Windows tidak berpengaruh, karena file ditulis lewat pandas/pyarrow, bukan lewat penulis Hadoop.
 
 ## Membuka dashboard
 
@@ -123,7 +143,8 @@ Grafik dan tabel lengkap dibuat di `data/processed/2024_mexico_city_r/analytics/
 - Efek bahan bakar memakai asumsi konstan 0,055 s/lap; efek lintasan yang makin cepat belum dipisahkan.
 - Feed posisi resmi OpenF1 kadang terlambat beberapa detik dibanding gap di sekitar pit stop, sehingga urutan
   klasemen sesaat bisa tidak cocok dengan gap.
-- ETL masih memakai pandas; versi PySpark untuk tahap yang sama bisa ditambahkan tanpa mengubah format output.
+- Untuk satu balapan Spark lebih lambat dari pandas (±40 s vs ±6 s) karena biaya start JVM dan shuffle; keunggulannya
+  baru terasa saat data bertambah (banyak balapan atau satu musim), karena kodenya sudah terpartisi per pembalap.
 
 ## Screenshot cadangan demo
 
