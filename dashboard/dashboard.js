@@ -5,6 +5,7 @@
  *   analytics/degradation.json  optional: tyre degradation per stint (analytics/tyre_degradation.py)
  *   analytics/pit_analysis.json optional: pit loss per stop (analytics/pit_stops.py)
  *   analytics/lap_predictions.json optional: next-lap prediction per car (ml/lap_time_model.py)
+ *   analytics/pit_predictions.json optional: chance each car pits within 3 laps (ml/pit_window_model.py)
  * Everything shown is derived from data up to the current replay time: sector colours, best laps,
  * battles and the pit window never look ahead. The pit window is a scenario from the measured pit
  * loss, not a forecast. The replay is historical data played as a simulated stream, not live.
@@ -75,11 +76,16 @@
       }
       return Promise.all([getJson(src), getJson(dir + "analytics/degradation.json").catch(() => null),
         getJson(dir + "analytics/pit_analysis.json").catch(() => null),
-        getJson(dir + "analytics/lap_predictions.json").catch(() => null)]);
+        getJson(dir + "analytics/lap_predictions.json").catch(() => null),
+        getJson(dir + "analytics/pit_predictions.json").catch(() => null)]);
     })
-    .then(([R, deg, pit, pred]) => {
+    .then(([R, deg, pit, pred, pitPred]) => {
       if (!R.frames || !R.frames.length) throw new Error("File replay tidak berisi frame (kosong).");
-      S.R = R; S.frames = R.frames; S.deg = deg; S.pit = pit; S.pred = pred;
+      S.R = R; S.frames = R.frames; S.deg = deg; S.pit = pit; S.pred = pred; S.pitPred = pitPred;
+      if (pitPred) {   // lap -> probability per car, read every frame
+        S.pitProb = {};
+        for (const [drv, rows] of Object.entries(pitPred.cars)) S.pitProb[drv] = new Map(rows.map((r) => [r[0], r[1]]));
+      }
       prepare();
       buildStatic();
       readHash();
@@ -688,6 +694,15 @@
     txt += parts.length ? `, ${parts.join(" dan ")}.` : ".";
     if (me.in_pit) txt = `<strong>${me.drv}</strong> sedang di pit lane.`;
     if (neutral) txt += " Saat SC/VSC biaya pit sebenarnya lebih kecil; skenario ini memakai biaya pit kondisi hijau.";
+    const probs = pitChances(F);
+    if (probs) {
+      const mine = probs.get(me.drv);
+      const rivals = [...probs].filter(([d, p]) => d !== me.drv && p >= 0.25).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      txt += `<span class="model-line">Model: peluang <strong>${me.drv}</strong> pit dalam ${S.pitPred.horizon} lap ` +
+        `<strong>${mine == null ? "—" : pct(mine)}</strong>${mine == null ? "" : ` (${chanceWord(mine)})`}. ` +
+        (rivals.length ? `Paling mungkin pit berikutnya: ${rivals.map(([d, p]) => `${d} ${pct(p)}`).join(" · ")}.` : "Tidak ada mobil lain yang kemungkinan pit.") +
+        ` <a class="model-link" href="./model.html?stage=2&race=${encodeURIComponent(S.slug)}&drv=${me.drv}">cara kerja</a></span>`;
+    }
     out.innerHTML = txt;
 
     // relative gap axis: cars ahead on the left, behind on the right
@@ -716,13 +731,29 @@
       if (lane < 0) { lane = lanes.length < 4 ? lanes.length : lanes.indexOf(Math.min(...lanes)); }
       lanes[lane] = px;
       const py = m.t + 18 + lane * laneH;
+      const likely = probs && (probs.get(o.c.drv) || 0) >= 0.5;
+      if (likely) svgEl("circle", { class: "likely-ring", cx: px, cy: py, r: 8 }, svg);
       svgEl("circle", { class: "car-dot", cx: px, cy: py, r: 4.5, style: `fill:${teamColor(o.c.drv)}` }, svg);
       svgEl("text", { class: "car-code", x: px + 6, y: py + 3.5 }, svg).textContent = o.c.drv;
     }
     svgEl("circle", { class: "me", cx: x(0), cy: axisY - 6, r: 6 }, svg);
     svgEl("text", { class: "me-code", x: x(0) + 9, y: axisY - 2 }, svg).textContent = me.drv;
-    $("window-note").textContent = `Skenario, bukan prediksi${outside ? ` · ${outside} mobil di luar rentang` : ""}`;
+    $("window-note").textContent = `${probs ? "Skenario + peluang pit dari model · cincin = ≥ 50%" : "Skenario, bukan prediksi"}${outside ? ` · ${outside} mobil di luar rentang` : ""}`;
   }
+
+  // chance each running car pits within the horizon, from the lap it has just completed (no lookahead)
+  function pitChances(F) {
+    if (!S.pitProb) return null;
+    const i = S.tick, out = new Map();
+    for (const c of F.cars) {
+      if (c.status !== "running" || c.in_pit) continue;
+      const m = S.pitProb[c.drv], p = m && m.get(completed(c.drv, i));
+      if (p != null) out.set(c.drv, p);
+    }
+    return out;
+  }
+  const pct = (p) => `${Math.round(p * 100)}%`;
+  const chanceWord = (p) => (p >= 0.5 ? "tinggi" : p >= 0.25 ? "sedang" : "rendah");
 
   // ---------------------------------------------------------------- race control
   function updateRaceControl(i) {

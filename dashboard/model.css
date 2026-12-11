@@ -73,3 +73,18 @@
   .model-board { grid-template-columns: 1fr; grid-template-areas: "kpi" "trace" "race" "imp" "hist" "comp"; padding-inline: var(--space-xs); }
   .kpis { grid-template-columns: 1fr 1fr; }
 }
+
+/* stage switch and shared picks in the top bar */
+.stage-switch { display: inline-flex; border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); padding: 2px; }
+.stage-switch button {
+  border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--color-ink-2);
+  font: 500 var(--text-xs)/1 var(--font-body); padding: var(--space-3xs) var(--space-sm); min-height: 28px;
+  transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+}
+.stage-switch button:hover { color: var(--color-ink); }
+.stage-switch button[aria-selected="true"] { background: var(--color-accent); color: var(--color-accent-ink); }
+.sw-pit { background: var(--color-flag-red); width: 3px; height: 12px; }
+.chart .pit-mark { stroke: var(--color-flag-red); stroke-width: 2; }
+.chart .diag { stroke: var(--color-rule-2); stroke-width: 1; stroke-dasharray: 4 3; }
+.chart .threshold { stroke: var(--color-rule-2); stroke-width: 1; stroke-dasharray: 2 3; }
+.model-board[hidden] { display: none; }

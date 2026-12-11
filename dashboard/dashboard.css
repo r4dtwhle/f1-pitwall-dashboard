@@ -356,3 +356,5 @@ button { cursor: pointer; }
 .facts .predict dd { color: var(--color-accent); }
 .model-link { margin-left: var(--space-3xs); color: var(--color-ink-2); font-size: var(--text-xs); text-underline-offset: 2px; }
 .model-link:hover { color: var(--color-ink); }
+.window-verdict .model-line { display: block; margin-top: var(--space-3xs); color: var(--color-ink-2); }
+.chart .likely-ring { fill: none; stroke: var(--color-accent); stroke-width: 1.5; }

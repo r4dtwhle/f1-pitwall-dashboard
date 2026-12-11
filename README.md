@@ -19,6 +19,7 @@ strategi ban, race trace, cuaca, serta race control ikut ter-update. Race utama 
 [C]                              ->  data/processed/<race>/replay.json             (serving layer)
 [D] analytics/*.py               laps_clean  ->  degradasi ban, biaya pit stop      (analitik)
 [F] ml/lap_time_model.py         semua race  ->  prediksi lap time (Spark MLlib)   (prediksi, Tahap 1)
+    ml/pit_window_model.py       semua race  ->  peluang pit dalam 3 lap           (prediksi, Tahap 2)
 [E] dashboard/index.html         baca replay.json + hasil analitik  ->  replay di browser
     dashboard/model.html         evaluasi model prediksi
 ```
@@ -37,8 +38,9 @@ Semua komputasi berat ada di [B], [D] dan [F]. Dashboard hanya membaca JSON yang
 | `analytics/tyre_degradation.py` | Degradasi ban per stint dan per compound (regresi, koreksi bahan bakar) |
 | `analytics/pit_stops.py` | Waktu yang hilang per pit stop, penalti yang dijalani, dan analisis undercut/overcut |
 | `ml/lap_time_model.py` | Model prediksi lap time berikutnya (Spark MLlib), dilatih dan diuji per race untuk seluruh musim |
+| `ml/pit_window_model.py` | Model peluang pit stop dalam 3 lap (Spark MLlib), dilatih dan diuji per race untuk seluruh musim |
 | `dashboard/index.html` | Dashboard Pit-Wall Replay (HTML/CSS/JS tanpa framework) |
-| `dashboard/model.html` | Halaman evaluasi model prediksi |
+| `dashboard/model.html` | Halaman evaluasi kedua model prediksi (Tahap 1 dan Tahap 2) |
 | `dashboard/preview.html` | Halaman cek data sederhana, untuk debugging `replay.json` |
 | `docs/screenshots/` | Screenshot cadangan untuk demo |
 | `data/` | Hasil pipeline (tidak di-commit, dibuat ulang dengan script) |
@@ -128,7 +130,7 @@ Panel:
 | Pembalap dipilih | Ringkasan pembalap yang diikuti: posisi, gap, ban, lap terakhir/terbaik, prediksi lap berikutnya dari model (lihat bagian Prediksi), tren, degradasi ban stint ini, pit stop |
 | Battle | Pasangan dengan interval di bawah 2,5 s: status (< 1 s, mendekat, stabil, menjauh), tren s/lap, ban kedua mobil, selisih speed trap |
 | Race trace | Gap ke leader per lap, periode Safety Car diarsir |
-| Pit window | Skenario: kalau pembalap dipilih masuk pit sekarang, di posisi berapa ia keluar (pakai biaya pit stop terukur ±22,3 s). Bukan prediksi |
+| Pit window | Skenario: kalau pembalap dipilih masuk pit sekarang, di posisi berapa ia keluar (pakai biaya pit stop terukur ±22,3 s). Ditambah peluang pit dalam 3 lap dari model Tahap 2 untuk pembalap dipilih dan tiga rival yang paling mungkin pit; mobil dengan peluang ≥ 50% diberi cincin |
 | Pit stops | Semua pit stop sampai titik replay: ban sebelum → sesudah, waktu diam, waktu pit lane, waktu yang hilang, penalti/stop lambat |
 | Race control | Pesan resmi race control (tanpa DRS dan blue flag) |
 | Strategi & pace | Tab **Stint ban** (strategi semua pembalap) dan **Distribusi lap** (sebaran waktu lap hijau tanpa pit, dengan median) |
@@ -208,6 +210,74 @@ Script ini membaca `laps_processed.parquet` semua race yang sudah diproses. Hasi
   - feature importance, sebaran error, dan error per jenis ban.
 - Kedua halaman saling bertaut dan memakai `?race=` yang sama.
 
+## Prediksi Tahap 2: pit window
+
+Pertanyaan yang dijawab: di akhir tiap lap, seberapa besar peluang mobil ini masuk pit dalam 3 lap ke depan? Ini
+berlaku untuk mobil sendiri (apakah jendela pit sudah terbuka?) dan untuk rival (siapa yang mau pit, supaya
+undercut-nya bisa ditutup).
+
+```powershell
+.venv\Scripts\python ml\pit_window_model.py   # ±10 menit, butuh Java 17+
+```
+
+Hasilnya ditulis ke `data/processed/models/pit_window_model.json` (evaluasi) dan
+`data/processed/<race>/analytics/pit_predictions.json` (peluang per mobil per lap untuk replay).
+
+**Cara kerja**
+
+- Satu baris = satu mobil di akhir lap L, selama mobil masih di lintasan. Label: mobil masuk pit di lap L+1, L+2
+  atau L+3. Lap terakhir sebelum mobil retired tidak dipakai, karena masa depannya tidak diketahui.
+- Fitur hanya dari data sampai akhir lap L:
+  - ban: jenis, umur, lap ke- dalam stint, stint ke-, berapa jenis ban kering sudah dipakai (aturan wajib dua
+    compound);
+  - pace: lap terakhir vs pace, tren 5 lap;
+  - race: sisa lap, progres, SC/VSC sekarang, lap sejak SC/VSC;
+  - lalu lintas: jarak ke mobil depan dan belakang, dan jarak ke belakang dikurangi biaya pit sirkuit itu
+    ("pit gratis");
+  - rival: berapa mobil yang pit dalam 2 lap terakhir, dan apakah mobil di depan baru pit;
+  - cuaca: hujan, ban basah.
+- Model: Spark MLlib `GBTClassifier` (40 pohon, kedalaman 4).
+- Validasi: 4-fold cross-validation dikelompokkan per race, sama seperti Tahap 1.
+- Baseline: peluang pit menurut jenis ban dan umur ban (per 3 lap) dari race latih. Ini setara dengan tabel
+  panjang stint yang biasa dipakai strategist.
+
+**Hasil (24 race, 25.324 lap mobil, 750 pit stop; 8,8% lap diikuti pit dalam 3 lap)**
+
+| | Model | Baseline |
+|---|---|---|
+| AUC (0,5 = acak, 1 = sempurna) | **0,789** | 0,665 |
+| Average precision | **0,235** | 0,137 |
+| Pit stop yang sudah diberi tanda ≥ 50% di 3 lap sebelumnya | **21%** | 1% |
+
+- Model lebih baik dari baseline di **24 dari 24 race**. Di Mexico City AUC-nya 0,869 (baseline 0,789).
+- Dengan tanda di 50%, 29% lap yang ditandai benar-benar diikuti pit. Dengan tanda di 30%, 44% pit stop
+  tertangkap lebih awal, tapi alarm palsunya lebih banyak.
+- Fitur paling berpengaruh: sisa lap (14%), progres race (13%), jenis ban (13%), mobil lain yang baru pit
+  (10%), lap ke- dalam stint (10%). Umur ban sendiri hanya 8%. Keputusan pit ternyata lebih banyak dipengaruhi
+  fase race dan reaksi terhadap rival daripada keausan ban saja.
+- Kalibrasi: sampai ±40% peluangnya bisa dipercaya. Di atas itu model terlalu yakin. Separuh lap dengan peluang
+  ≥ 60% berasal dari São Paulo (race basah, ban Intermediate dipakai jauh lebih lama daripada di Kanada dan
+  Silverstone). Monaco juga menambah, karena hampir tidak ada pit setelah red flag. Untuk race kering angka
+  peluangnya jauh lebih akurat.
+- Pit stop sulit diprediksi tepat waktunya, karena tim sering memutuskan dari informasi yang tidak ada di data
+  publik (radio, ban rival, ramalan cuaca). Karena itu model ditampilkan sebagai peluang, bukan keputusan.
+
+**Di dashboard**
+
+- Panel *Pit window* di replay menampilkan:
+  - peluang pembalap dipilih pit dalam 3 lap (rendah/sedang/tinggi);
+  - tiga rival dengan peluang tertinggi;
+  - cincin hijau di mobil yang peluangnya ≥ 50%.
+- Skenario posisi keluar pit tetap ada di bawahnya.
+- **http://localhost:8765/dashboard/model.html?stage=2** berisi:
+  - AUC dan pit stop yang tertangkap vs baseline;
+  - AUC per race;
+  - grafik peluang pit per lap untuk pembalap dipilih, dengan pit stop sebenarnya dan 3 lap sebelumnya
+    ditandai;
+  - feature importance;
+  - kalibrasi;
+  - tabel ambang peringatan.
+
 ## Format data `replay.json`
 
 ```jsonc
@@ -254,7 +324,10 @@ Grafik dan tabel lengkap dibuat di `data/processed/2024_mexico_city_r/analytics/
   "degradasi" Intermediate bisa negatif karena lintasan makin kering, bukan karena ban membaik.
 - Biaya pit "normal" per race tidak memakai stop di bawah SC/VSC/red flag, penalti, atau stop yang jauh dari median.
 - Prediksi Tahap 1 hanya satu lap ke depan. Proyeksi 5 lap di dashboard menahan fitur lain tetap, jadi itu
-  gambaran kasar, bukan prediksi strategi. Model pit window (Tahap 2) belum dibuat.
+  gambaran kasar, bukan prediksi strategi.
+- Model Tahap 2 memberi peluang, bukan keputusan pit. Di atas ±40% peluangnya terlalu tinggi, terutama di race
+  basah. Fitur "pit gratis" memakai biaya pit median race itu sendiri; angka ini ciri sirkuit yang sudah
+  diketahui tim sebelum race, tapi di sini dihitung dari data race yang sama.
 - Untuk satu balapan Spark lebih lambat dari pandas (±40 s vs ±6 s) karena biaya start JVM dan shuffle; keunggulannya
   baru terasa saat data bertambah (banyak balapan atau satu musim), karena kodenya sudah terpartisi per pembalap.
 
@@ -271,6 +344,8 @@ Untuk berjaga kalau demo langsung bermasalah (`docs/screenshots/`, 1440×900):
 | `05_finish.png` | Bendera finis, SAI menang | `#drv=SAI&t=3065` |
 | `06_model_prediksi.png` | Halaman evaluasi model, LEC di Mexico City | `model.html?race=2024_mexico_city_r&drv=LEC` |
 | `07_replay_prediksi.png` | Prediksi lap 44 di panel pembalap dipilih | `#drv=LEC&t=1942` |
+| `08_replay_pit_window.png` | Lap 29: model memberi LEC peluang pit 67% (pit di lap 31), rival SAI, NOR, GAS | `#drv=LEC&t=1290` |
+| `09_model_pit_window.png` | Halaman evaluasi Tahap 2, LEC di Mexico City | `model.html?stage=2&race=2024_mexico_city_r&drv=LEC` |
 
 ## Tim
 
