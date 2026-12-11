@@ -44,10 +44,10 @@ import config  # noqa: E402
 FUEL_S_PER_LAP = 0.055   # assumed: ~1.7 kg fuel/lap x ~0.033 s/kg
 OUTLIER_S = 1.5          # slower than stint rolling median by more than this -> not tyre wear
 MIN_STINT_LAPS = 8       # shorter stints give unstable slopes
-COMPOUNDS = ["SOFT", "MEDIUM", "HARD"]
+COMPOUNDS = ["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"]
 
 # chart styling (validated categorical slots 1-3 on a light surface; identity also in labels)
-COLOR = {"HARD": "#257de0", "MEDIUM": "#f47230", "SOFT": "#00b894"}
+COLOR = {"HARD": "#257de0", "MEDIUM": "#f47230", "SOFT": "#00b894", "INTERMEDIATE": "#2e9e5b", "WET": "#6b5bd6"}
 INK, INK_2, GRID = "#191919", "#666666", "#e6e6e6"
 plt.rcParams.update({
     "font.family": "sans-serif", "font.size": 10, "axes.edgecolor": GRID, "axes.labelcolor": INK_2,

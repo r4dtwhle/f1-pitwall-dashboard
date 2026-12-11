@@ -288,6 +288,10 @@ def main() -> None:
     rc = pd.read_parquet(raw / "race_control.parquet")          # 120 rows: rules, not volume
     meta = json.loads((raw / "meta.json").read_text(encoding="utf-8"))
     tick = config.TICK_SECONDS
+    # race distance = last lap with a time (drops a cool-down lap logged without duration)
+    total = int(laps.where(F.col("lap_duration").isNotNull()).agg(F.max("lap_number")).first()[0])
+    laps = laps.where(F.col("lap_number") <= total)
+    meta["total_laps"] = total
     t0 = float(laps.where("lap_number = 1").agg(F.min("t_start")).first()[0])
     status_tl = track_status_timeline(rc[rc["t"] >= t0 - 60])
     status_iv = spark.createDataFrame(

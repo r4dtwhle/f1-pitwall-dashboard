@@ -50,6 +50,8 @@ def clean(v, nd=None):
 
 def asof(times: np.ndarray, values: np.ndarray, grid: np.ndarray, default=np.nan) -> np.ndarray:
     """Value of the latest sample at or before each grid time (default before the first sample)."""
+    if len(values) == 0:   # e.g. a car with no interval samples at all (Silverstone 2024)
+        return np.full(len(grid), default, dtype=object if values.dtype == object else float)
     idx = np.searchsorted(times, grid, side="right") - 1
     out = values[np.clip(idx, 0, None)].astype(object if values.dtype == object else float)
     out[idx < 0] = default
@@ -270,6 +272,11 @@ def main() -> None:
     meta = json.loads((raw / "meta.json").read_text(encoding="utf-8"))
     tick = config.TICK_SECONDS
 
+    # race distance = last lap anyone completed with a time; OpenF1 sometimes logs the winner's
+    # cool-down lap as an extra lap without a duration (Miami 2024: lap 58 of 57)
+    total = int(laps.loc[laps["lap_duration"].notna(), "lap_number"].max())
+    laps = laps[laps["lap_number"] <= total].copy()
+    meta["total_laps"] = total
     t0 = float(laps.loc[laps["lap_number"] == 1, "t_start"].min())  # lights out
     status_tl = track_status_timeline(rc[rc["t"] >= t0 - 60])
 
@@ -297,6 +304,9 @@ def write_outputs(out, laps, frames, frames_long, outline, best, drivers, rc, me
              for r in drivers.itertuples()}
     replay_meta = {
         "race": f"{meta['event']} {meta['year']}",
+        "round": meta.get("round"),
+        "country": meta.get("country"),
+        "location": meta.get("location"),
         "total_laps": meta["total_laps"],
         "tick_seconds": tick,
         "drivers": final_order,

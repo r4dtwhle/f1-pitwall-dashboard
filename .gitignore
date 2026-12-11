@@ -4,3 +4,4 @@ data/cache/
 data/raw/
 data/processed/
 .hallmark/
+data/logs/

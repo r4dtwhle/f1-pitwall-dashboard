@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pit-Wall Replay, Kelompok 12</title>
-<meta name="description" content="Replay Mexico City Grand Prix 2024 dari data historis OpenF1: peta lintasan, timing tower, battle, pit stop, strategi ban dan race trace.">
+<meta name="description" content="Replay semua Grand Prix musim 2024 dari data historis OpenF1: peta lintasan, timing tower, battle, pit stop, strategi ban dan race trace.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@800&family=Albert+Sans:wght@400;500&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
@@ -27,13 +27,15 @@
     <p id="error-text">File data tidak ditemukan.</p>
     <p>Buat datanya dulu lalu buka halaman ini lewat server lokal dari folder project:</p>
     <code>.venv\Scripts\python ingestion\fetch_race.py<br>.venv\Scripts\python etl\build_frames.py<br>.venv\Scripts\python -m http.server 8765</code>
+    <p>Untuk race lain di musim ini jalankan <span class="num">.venv\Scripts\python run_season.py --only &lt;lokasi&gt;</span>, atau <a href="./">buka race default</a>.</p>
     <p>Lalu buka <span class="num">http://localhost:8765/dashboard/</span></p>
   </div>
 </div>
 
 <div class="shell">
   <header class="topbar">
-    <h1 id="race-name">Pit-Wall Replay</h1>
+    <h1 class="visually-hidden" id="race-name">Pit-Wall Replay</h1>
+    <select class="race-select" id="race-select" aria-label="Pilih race musim 2024" hidden></select>
     <span class="replay-label" id="replay-label">Replay data historis — simulasi stream, bukan live</span>
     <dl class="weather" id="weather" aria-label="Cuaca"></dl>
     <div class="topbar-right">

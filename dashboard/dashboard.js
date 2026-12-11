@@ -8,16 +8,15 @@
  * battles and the pit window never look ahead. The pit window is a scenario from the measured pit
  * loss, not a forecast. The replay is historical data played as a simulated stream, not live.
  *
- * URL options:  ?file=<path to replay json>   #drv=NOR&t=1200  (followed driver, tick)
+ * Races: data/processed/races.json (run_season.py) lists the season; ?race=<slug> picks one.
+ * URL options:  ?race=2024_monaco_r   ?file=<path to replay json>   #drv=NOR&t=1200  (followed driver, tick)
  */
 (() => {
   "use strict";
 
   const params = new URLSearchParams(location.search);
-  const RACE_DIR = "../data/processed/2024_mexico_city_r/";
-  const SRC = params.get("file") || RACE_DIR + "replay.json";
-  const DEG_SRC = RACE_DIR + "analytics/degradation.json";
-  const PIT_SRC = RACE_DIR + "analytics/pit_analysis.json";
+  const DATA_DIR = "../data/processed/";
+  const DEFAULT_RACE = "2024_mexico_city_r";
   const TRACE_MAX_GAP = 60;           // seconds; larger gaps (lapped cars) are drawn at the bottom edge
   const BATTLE_GAP = 2.5;             // seconds; interval under which a pair is listed as a battle
   const PACE_SPAN = 5;                // seconds shown right of the fastest lap in the distribution
@@ -60,10 +59,21 @@
   };
 
   // ---------------------------------------------------------------- loading
-  $("loading-src").textContent = SRC.split("/").pop();
   const getJson = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${url} → HTTP ${r.status}`); return r.json(); });
 
-  Promise.all([getJson(SRC), getJson(DEG_SRC).catch(() => null), getJson(PIT_SRC).catch(() => null)])
+  getJson(DATA_DIR + "races.json").catch(() => null)
+    .then((index) => {
+      const slug = params.get("race") || (index && index.default) || DEFAULT_RACE;
+      const dir = `${DATA_DIR}${slug}/`, src = params.get("file") || dir + "replay.json";
+      fillRaceSelect(index, slug);
+      $("loading-src").textContent = src.split("/").slice(-2).join("/");
+      const entry = index && index.races.find((r) => r.slug === slug);
+      if (entry && !entry.ready && !params.get("file")) {
+        throw new Error(`${entry.name} belum diproses (data/processed/${slug}/replay.json belum ada).`);
+      }
+      return Promise.all([getJson(src), getJson(dir + "analytics/degradation.json").catch(() => null),
+        getJson(dir + "analytics/pit_analysis.json").catch(() => null)]);
+    })
     .then(([R, deg, pit]) => {
       if (!R.frames || !R.frames.length) throw new Error("File replay tidak berisi frame (kosong).");
       S.R = R; S.frames = R.frames; S.deg = deg; S.pit = pit;
@@ -80,6 +90,19 @@
         ? "Halaman dibuka langsung sebagai file, jadi browser memblokir pembacaan JSON."
         : `Gagal membaca data: ${err.message}`;
     });
+
+  /** race dropdown from races.json: every round of the season, unprocessed ones disabled */
+  function fillRaceSelect(index, slug) {
+    const sel = $("race-select");
+    if (!index || !index.races || !index.races.length) return;
+    sel.innerHTML = index.races.map((r) =>
+      `<option value="${r.slug}"${r.slug === slug ? " selected" : ""}${r.ready ? "" : " disabled"}>R${String(r.round).padStart(2, "0")} ${escapeHtml(r.name)}${r.ready ? "" : " (belum diproses)"}</option>`).join("");
+    sel.hidden = false;
+    sel.addEventListener("change", () => {
+      const keep = new URLSearchParams(location.hash.slice(1)).get("drv");
+      location.href = `?race=${encodeURIComponent(sel.value)}${keep ? `#drv=${keep}` : ""}`;
+    });
+  }
 
   // ---------------------------------------------------------------- derived data
   function prepare() {
@@ -195,7 +218,7 @@
   }
   const pitsDone = (drv, i) => S.pitStops.filter((p) => p.drv === drv && p.tick <= i).length;
   const pitLoss = () => {
-    if (S.pit && S.pit.summary) return { v: S.pit.summary.median_pit_loss_s, range: S.pit.summary.pit_loss_range_s, src: "median pit stop normal di balapan ini" };
+    if (S.pit && S.pit.summary && S.pit.summary.median_pit_loss_s != null) return { v: S.pit.summary.median_pit_loss_s, range: S.pit.summary.pit_loss_range_s, src: "median pit stop normal di balapan ini" };
     const lanes = S.pitStops.map((p) => p.lane_s).filter((v) => v != null && v < 40);
     const v = median(lanes) ?? 22;
     return { v, range: [v - 2.5, v + 2.5], src: "perkiraan dari waktu pit lane" };
@@ -205,6 +228,8 @@
   function buildStatic() {
     const { R } = S;
     $("race-name").textContent = R.meta.race;
+    document.title = `${R.meta.race}, Pit-Wall Replay`;
+    if ($("race-select").hidden) { $("race-name").classList.remove("visually-hidden"); }
     if (R.meta.label) $("replay-label").textContent = R.meta.label;
     $("lap-total").textContent = `/ ${R.meta.total_laps}`;
     $("seek").max = S.frames.length - 1;
@@ -595,6 +620,7 @@
       const notes = [];
       if (a && a.penalty_served_s) notes.push(`Penalti ${a.penalty_served_s} s`);
       else if ((a && a.slow_stop) || (p.stop_s != null && p.stop_s > 5)) notes.push("Stop lambat");
+      if (a && a.under_neutral) notes.push("Saat SC/VSC, rugi tidak sebanding");
       return `<tr data-drv="${p.drv}" class="${p.drv === S.sel ? "is-sel" : ""}">
         <td class="r">${p.lap ?? "–"}</td>
         <td><span class="drv" style="--team:${teamColor(p.drv)}">${p.drv}</span></td>

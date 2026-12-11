@@ -100,6 +100,8 @@ def stop_table(laps, pit, drivers, pens) -> pd.DataFrame:
         pen_s = int(pen["seconds"].sum())
         pos_before = dl.at[in_lap - 1, "position"] if in_lap - 1 in dl.index else np.nan
         pos_after = dl.at[out_lap, "position"] if out_lap in dl.index else np.nan
+        # a stop whose in- or out-lap ran behind the safety car is cheap and not comparable to green-flag stops
+        neutral = any(bool(dl.at[n, c]) for n in (in_lap, out_lap) if n in dl.index for c in ("is_sc", "is_vsc", "is_red"))
         rows.append({
             "driver": p.driver, "stop_no": int(p.stop_no), "in_lap": int(in_lap),
             "compound_before": dl.at[in_lap, "compound"] if in_lap in dl.index else None,
@@ -109,6 +111,7 @@ def stop_table(laps, pit, drivers, pens) -> pd.DataFrame:
             "pit_loss_ex_penalty_s": loss - pen_s,
             "pos_before": pos_before, "pos_after_outlap": pos_after,
             "positions_lost": pos_after - pos_before,
+            "under_neutral": neutral,
         })
     st = pd.DataFrame(rows)
     normal = st[st["penalty_served_s"] == 0]["stationary_s"].median()
@@ -158,18 +161,20 @@ def fig_pit_loss(stops, out):
     s = s.sort_values("pit_loss_s")
     fig, ax = plt.subplots(figsize=(8, 0.3 * len(s) + 1.5))
     y = np.arange(len(s))
-    normal = (s["penalty_served_s"] == 0) & ~s["slow_stop"]
+    normal = (s["penalty_served_s"] == 0) & ~s["slow_stop"] & ~s.get("under_neutral", False)
     med = s.loc[normal, "pit_loss_s"].median()
     ax.hlines(y, 0, s["pit_loss_s"], color=GRID, lw=2)
     ax.scatter(s.loc[normal, "pit_loss_s"], y[normal.to_numpy()], s=55, color=BLUE, zorder=3,
                edgecolor="white", linewidth=1.5, label="normal stop")
     odd = ~normal.to_numpy()
     ax.scatter(s.loc[odd, "pit_loss_s"], y[odd], s=55, color=ORANGE, zorder=3, edgecolor="white",
-               linewidth=1.5, label="penalty served / slow stop")
+               linewidth=1.5, label="penalty / slow stop / under SC")
     for yi, r in zip(y, s.itertuples()):
-        note = f"+{r.penalty_served_s}s penalty" if r.penalty_served_s else ("slow stop" if r.slow_stop else "")
+        note = (f"+{r.penalty_served_s}s penalty" if r.penalty_served_s else "slow stop" if r.slow_stop
+                else "under SC/VSC" if getattr(r, "under_neutral", False) else "")
         if note:
-            ax.annotate(f"{note} · stationary {r.stationary_s:.1f}s", (r.pit_loss_s, yi), xytext=(8, -3),
+            still = f" · stationary {r.stationary_s:.1f}s" if r.stationary_s is not None and pd.notna(r.stationary_s) else ""
+            ax.annotate(f"{note}{still}", (r.pit_loss_s, yi), xytext=(8, -3),
                         textcoords="offset points", fontsize=8, color=INK_2)
     ax.axvline(med, color=INK_2, lw=1, ls="--")
     ax.text(med, len(s) - 0.4, f" median normal stop {med:.1f}s", color=INK_2, fontsize=8.5, va="bottom")
@@ -187,6 +192,8 @@ def fig_pit_loss(stops, out):
 def fig_undercut(battles, out):
     # battles where a time penalty was served are decided by the penalty, not the strategy:
     # they stay in the CSV but would stretch the axis and hide the real battles
+    if battles.empty:   # no pair of cars close enough around their stops
+        return
     b = battles[~battles["penalty_involved"]].sort_values(["verdict", "gain_s"]).reset_index(drop=True)
     if b.empty:
         return
@@ -234,12 +241,23 @@ def main() -> None:
     stops.round(3).to_csv(out / "pit_stops.csv", index=False)
     battles.round(3).to_csv(out / "undercut_pairs.csv", index=False)
 
-    normal = stops[(stops["penalty_served_s"] == 0) & ~stops["slow_stop"]]
+    normal = stops[(stops["penalty_served_s"] == 0) & ~stops["slow_stop"] & ~stops["under_neutral"]]
+    # stops far from the typical one (damage, a lap-1 stop, a stop under SC) do not describe a normal stop;
+    # races without stationary times in OpenF1 cannot flag slow stops, so drop them by distance instead
+    loss = normal["pit_loss_s"].dropna()
+    mad = (loss - loss.median()).abs().median() * 1.4826
+    if len(loss) >= 5 and mad > 0:
+        normal = normal[(normal["pit_loss_s"] - loss.median()).abs() <= 3 * mad]
+
+    def num(v, nd=2):
+        """float or None (JSON has no NaN)."""
+        return None if v is None or pd.isna(v) else round(float(v), nd)
+
     summary = {
         "stops": len(stops),
-        "median_pit_loss_s": round(float(normal["pit_loss_s"].median()), 2),
-        "pit_loss_range_s": [round(float(normal["pit_loss_s"].min()), 2), round(float(normal["pit_loss_s"].max()), 2)],
-        "median_stationary_s": round(float(normal["stationary_s"].median()), 2),
+        "median_pit_loss_s": num(normal["pit_loss_s"].median()),
+        "pit_loss_range_s": [num(normal["pit_loss_s"].min()), num(normal["pit_loss_s"].max())],
+        "median_stationary_s": num(normal["stationary_s"].median()),
         "battles": len(battles),
         "verdicts": battles["verdict"].value_counts().to_dict() if len(battles) else {},
     }
@@ -250,7 +268,7 @@ def main() -> None:
         "penalties": json.loads(pens.round(1).to_json(orient="records")),
         "stops": json.loads(stops.round(3).to_json(orient="records")),
         "battles": json.loads(battles.round(3).to_json(orient="records")),
-    }, indent=1), encoding="utf-8")
+    }, indent=1, allow_nan=False), encoding="utf-8")
 
     fig_pit_loss(stops, out)
     fig_undercut(battles, out)

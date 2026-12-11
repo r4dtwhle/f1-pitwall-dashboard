@@ -17,9 +17,11 @@ Saves to data/raw/<race>/  (all times converted to `t` = seconds since session s
   meta.json             session key, race name, start time, total laps
 
 Run from the project root:  python ingestion/fetch_race.py
+(set PITWALL_RACE="Monaco" for another race, or use run_season.py for a whole season)
 Raw JSON responses are cached in data/cache/openf1/, so a re-run does not hit the API again.
 """
 import hashlib
+import os
 import json
 import sys
 import time
@@ -47,8 +49,14 @@ def get(endpoint: str, **params) -> list:
     cached = CACHE / f"{endpoint}_{key}.json"
     if cached.exists():
         return json.loads(cached.read_text(encoding="utf-8"))
-    for attempt in range(6):
-        resp = HTTP.get(url, timeout=120)
+    for attempt in range(8):
+        try:
+            resp = HTTP.get(url, timeout=120)
+        except requests.RequestException as err:   # dropped connection, DNS hiccup, timeout
+            wait = min(60, 2 ** attempt * 2)
+            print(f"    network error ({type(err).__name__}), retrying in {wait}s ...")
+            time.sleep(wait)
+            continue
         if resp.status_code == 429 or resp.status_code >= 500:
             wait = 2 ** attempt
             print(f"    {resp.status_code} from OpenF1, retrying in {wait}s ...")
@@ -92,9 +100,10 @@ def main() -> None:
     for name in ["pit", "position", "intervals", "weather", "race_control"]:
         to_t(tables[name], start)
 
-    # ---- location (X/Y), per driver in 20-minute windows to keep responses small ----
+    # ---- location (X/Y), per driver in 60-minute windows (±13k samples, ±2 MB per response) ----
+    # Mexico City 2024 was fetched with 20-minute windows; its cache keeps those responses.
     loc_frames = []
-    window = pd.Timedelta(minutes=20)
+    window = pd.Timedelta(minutes=int(os.environ.get("PITWALL_LOC_WINDOW_MIN", 60)))
     drivers = tables["drivers"]["driver_number"].tolist()
     for i, num in enumerate(drivers, 1):
         print(f"  fetching location {i}/{len(drivers)} (car {num}) ...")
@@ -127,10 +136,17 @@ def main() -> None:
         df.to_parquet(out / f"{name}.parquet", index=False)
 
     laps = tables["laps"]
+    # official event name and round number (order of the season's race sessions)
+    meeting = next(iter(get("meetings", meeting_key=s["meeting_key"])), {})
+    season = sorted(get("sessions", year=s["year"], session_name="Race"), key=lambda x: x["date_start"])
+    rnd = next((k for k, x in enumerate(season, 1) if x["session_key"] == sk), None)
     meta = {
         "session_key": sk,
         "year": s["year"],
-        "event": f"{s['location']} Grand Prix",
+        "round": rnd,
+        "event": meeting.get("meeting_name") or f"{s['location']} Grand Prix",
+        "location": s["location"],
+        "country": s.get("country_name"),
         "circuit": s.get("circuit_short_name"),
         "date_start": s["date_start"],
         "total_laps": int(laps["lap_number"].max()),

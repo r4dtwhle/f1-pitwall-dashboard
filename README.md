@@ -1,9 +1,9 @@
 # F1 Pit-Wall Replay — Kelompok 12
 
 Final project Analisis Big Data (SD234505), ITS. Pipeline data balapan Formula 1 dari data mentah sampai
-dashboard bergaya *pit-wall*: tombol **Play** memutar ulang satu balapan (Mexico City GP 2024) seolah datanya
-mengalir, mobil bergerak di peta sirkuit, dan klasemen, strategi ban, race trace, cuaca, serta race control ikut
-ter-update.
+dashboard bergaya *pit-wall*: pilih salah satu dari 24 Grand Prix musim 2024 di dropdown, tekan **Play**, dan
+balapan diputar ulang seolah datanya mengalir: mobil bergerak di peta sirkuit, dan timing tower, battle, pit stop,
+strategi ban, race trace, cuaca, serta race control ikut ter-update. Race utama untuk demo: Mexico City GP 2024.
 
 > **Replay data historis — simulasi stream, bukan live.** Semua data berasal dari balapan yang sudah selesai dan
 > diputar ulang. Pendekatan project ini deskriptif/diagnostik, tanpa model prediksi.
@@ -27,7 +27,8 @@ Semua komputasi berat ada di [B] dan [D]. Dashboard hanya membaca JSON yang suda
 
 | Folder / file | Isi |
 |---|---|
-| `config.py` | Balapan yang dipakai (`RACE_YEAR`, `RACE_NAME`), interval frame (`TICK_SECONDS = 2`), lokasi folder data |
+| `config.py` | Balapan yang dipakai (`RACE_YEAR`, `RACE_NAME`, bisa diganti lewat env `PITWALL_RACE`), interval frame (`TICK_SECONDS = 2`), lokasi folder data |
+| `run_season.py` | Menjalankan seluruh pipeline untuk semua race satu musim, lalu menulis `data/processed/races.json` untuk dropdown dashboard |
 | `ingestion/fetch_race.py` | Menarik drivers, laps, stints, pit, position, intervals, weather, race control, dan posisi X/Y mobil (~3,7 Hz) dari OpenF1 |
 | `etl/build_frames.py` | Cleaning, kolom turunan per lap, sinkronisasi semua mobil ke satu jam acuan, lalu menulis `replay.json` (pandas) |
 | `etl/build_frames_spark.py` | ETL yang sama di Apache Spark (PySpark), output identik |
@@ -66,7 +67,25 @@ Jalankan dari folder project, berurutan:
 .venv\Scripts\python analytics\pit_stops.py         # opsional, panel pit stop + grafik
 ```
 
-Respons API disimpan di `data/cache/openf1/`, jadi menjalankan ulang tidak menarik data lagi.
+Respons API disimpan di `data/cache/openf1/`, jadi menjalankan ulang tidak menarik data lagi. Script di atas
+memproses satu race (default Mexico City). Untuk race lain, isi `PITWALL_RACE` dengan nama lokasi OpenF1:
+
+```powershell
+$env:PITWALL_RACE = "Monaco"; .venv\Scripts\python ingestion\fetch_race.py
+```
+
+### Semua race 2024 sekaligus
+
+```powershell
+.venv\Scripts\python run_season.py                       # 24 race: ingestion, ETL, analitik, lalu races.json
+.venv\Scripts\python run_season.py --only Monaco,Monza   # beberapa race saja (nama lokasi OpenF1)
+.venv\Scripts\python run_season.py --engine spark        # ETL pakai PySpark
+.venv\Scripts\python run_season.py --list                # hanya menulis ulang races.json
+```
+
+Tarikan pertama satu musim memakan waktu lama (data posisi X/Y ±500 ribu titik per race). Race yang sudah
+punya `replay.json` dilewati, jadi kalau terputus cukup jalankan ulang. Log tiap race ada di `data/logs/`.
+Hasilnya ±10 MB `replay.json` per race (±250 MB satu musim, tidak di-commit).
 
 ## ETL dengan Apache Spark
 
@@ -92,7 +111,8 @@ Dashboard harus dibuka lewat server lokal (browser memblokir pembacaan JSON kala
 .venv\Scripts\python -m http.server 8765
 ```
 
-Lalu buka **http://localhost:8765/dashboard/** di Chrome atau Edge. Tampilan satu layar penuh butuh lebar minimal
+Lalu buka **http://localhost:8765/dashboard/** di Chrome atau Edge. Dropdown di kiri atas berisi semua race
+musim 2024 (urut ronde); race yang belum diproses tampil abu-abu. Tampilan satu layar penuh butuh lebar minimal
 1360 px (dirancang untuk 1440×900 dan 1920×1080); di layar lebih kecil panel tersusun ke bawah.
 
 Panel:
@@ -118,7 +138,8 @@ Kontrol:
 - Slider waktu untuk lompat ke titik mana pun; strip di atasnya menandai periode Safety Car, tiap 10 lap, dan pit stop pembalap terpilih
 - **Panah kiri/kanan** untuk pindah satu lap
 - Klik baris timing tower, mobil di peta, garis race trace, baris battle/pit stop, atau baris strategi untuk mengikuti pembalap lain
-- Posisi replay tersimpan di URL, misalnya `http://localhost:8765/dashboard/#drv=VER&t=1265` (bisa dipakai saat demo untuk langsung ke momen tertentu)
+- Race dan posisi replay tersimpan di URL, misalnya `http://localhost:8765/dashboard/?race=2024_monaco_r#drv=LEC&t=600`.
+  Tanpa `?race=` dashboard membuka Mexico City, misalnya `http://localhost:8765/dashboard/#drv=VER&t=1265` (bisa dipakai saat demo untuk langsung ke momen tertentu)
 
 ## Format data `replay.json`
 
@@ -156,10 +177,15 @@ Grafik dan tabel lengkap dibuat di `data/processed/2024_mexico_city_r/analytics/
 
 ## Keterbatasan
 
-- Satu balapan saja; temuan belum tentu berlaku untuk sirkuit lain.
+- Hasil analisis di bawah ini untuk Mexico City; dashboard bisa memutar semua race 2024, tapi angka analitik
+  per race belum dibandingkan antar sirkuit.
 - Efek bahan bakar memakai asumsi konstan 0,055 s/lap; efek lintasan yang makin cepat belum dipisahkan.
 - Feed posisi resmi OpenF1 kadang terlambat beberapa detik dibanding gap di sekitar pit stop, sehingga urutan
   klasemen sesaat bisa tidak cocok dengan gap.
+- Catatan data per race dari OpenF1: Monaco dimulai dari restart setelah red flag lap 1; urutan finis Miami
+  belum memuat penalti SAI pasca-race; data stationary pit kosong di awal musim; di race basah (Montréal, São Paulo)
+  "degradasi" Intermediate bisa negatif karena lintasan makin kering, bukan karena ban membaik.
+- Biaya pit "normal" per race tidak memakai stop di bawah SC/VSC/red flag, penalti, atau stop yang jauh dari median.
 - Untuk satu balapan Spark lebih lambat dari pandas (±40 s vs ±6 s) karena biaya start JVM dan shuffle; keunggulannya
   baru terasa saat data bertambah (banyak balapan atau satu musim), karena kodenya sudah terpartisi per pembalap.
 
