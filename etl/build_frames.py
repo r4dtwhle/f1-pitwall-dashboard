@@ -311,9 +311,24 @@ def main() -> None:
         messages.append({"t": int((r.t - t0) // tick), "lap": clean(r.lap_number),
                          "category": r.category, "message": r.message})
 
+    # per-lap summary for the race trace and tyre strategy panels:
+    # [lap, end_tick, position, gap_to_leader_s, lap_time_s, compound, pit_in, pit_out]
+    lap_rows = {}
+    for drv, dl in laps.sort_values("lap_number").groupby("driver"):
+        lap_rows[drv] = [[int(r.lap_number), clean(np.floor((r.t_end - t0) / tick)) if pd.notna(r.t_end) else None,
+                          clean(r.position), clean(r.gap_to_leader, 3), clean(r.lap_duration, 3), r.compound_code,
+                          bool(r.is_pit_in_lap), bool(r.is_pit_out_lap)] for r in dl.itertuples()]
+    stints = (laps.dropna(subset=["stint"]).groupby(["driver", "stint"])
+              .agg(compound=("compound_code", "first"), lap_start=("lap_number", "min"),
+                   lap_end=("lap_number", "max"), tyre_age_start=("tyre_age", "first")).reset_index())
+    stint_rows = [{"drv": r.driver, "stint": int(r.stint), "compound": r.compound, "lap_start": int(r.lap_start),
+                   "lap_end": int(r.lap_end), "tyre_age_start": clean(r.tyre_age_start)} for r in stints.itertuples()]
+    grid_pos = {r.driver: clean(r.grid_position) for r in laps.drop_duplicates("driver").itertuples()}
+
     def dump(path, fr):
-        payload = {"meta": replay_meta, "track_outline": outline, "frames": fr,
-                   "messages": [m for m in messages if m["t"] < len(fr)]}
+        payload = {"meta": {**replay_meta, "grid": grid_pos}, "track_outline": outline, "frames": fr,
+                   "messages": [m for m in messages if m["t"] < len(fr)],
+                   "laps": lap_rows, "stints": stint_rows}
         path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         return path.stat().st_size / 1e6
 
