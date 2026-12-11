@@ -277,11 +277,11 @@ def main() -> None:
     frames, frames_long = build_frames(laps, location, position, intervals, pit, weather,
                                        status_tl, drivers, t0, tick)
     outline, best = track_outline(laps, location)
-    write_outputs(out, laps, frames, frames_long, outline, best, drivers, rc, meta, status_tl, t0, tick)
+    write_outputs(out, laps, frames, frames_long, outline, best, drivers, rc, meta, status_tl, t0, tick, pit=pit)
 
 
 def write_outputs(out, laps, frames, frames_long, outline, best, drivers, rc, meta, status_tl, t0, tick,
-                  engine="pandas"):
+                  engine="pandas", pit=None):
     """Serving layer shared by the pandas and the Spark ETL: Parquet tables + replay JSON."""
     out.mkdir(parents=True, exist_ok=True)
     laps = laps.drop(columns=[c for c in laps.columns if c.startswith("segments_")])
@@ -315,13 +315,24 @@ def write_outputs(out, laps, frames, frames_long, outline, best, drivers, rc, me
         messages.append({"t": int((r.t - t0) // tick), "lap": clean(r.lap_number),
                          "category": r.category, "message": r.message})
 
-    # per-lap summary for the race trace and tyre strategy panels:
-    # [lap, end_tick, position, gap_to_leader_s, lap_time_s, compound, pit_in, pit_out]
+    # per-lap summary for the timing tower, race trace, tyre strategy and pace panels:
+    # [lap, end_tick, position, gap_to_leader_s, lap_time_s, compound, pit_in, pit_out,
+    #  sector1_s, sector2_s, sector3_s, speed_trap_kmh, green_lap]
     lap_rows = {}
     for drv, dl in laps.sort_values("lap_number").groupby("driver"):
         lap_rows[drv] = [[int(r.lap_number), clean(np.floor((r.t_end - t0) / tick)) if pd.notna(r.t_end) else None,
                           clean(r.position), clean(r.gap_to_leader, 3), clean(r.lap_duration, 3), r.compound_code,
-                          bool(r.is_pit_in_lap), bool(r.is_pit_out_lap)] for r in dl.itertuples()]
+                          bool(r.is_pit_in_lap), bool(r.is_pit_out_lap),
+                          clean(r.duration_sector_1, 3), clean(r.duration_sector_2, 3), clean(r.duration_sector_3, 3),
+                          clean(r.st_speed), bool(r.is_green)] for r in dl.itertuples()]
+    # pit stops as timed by the pit lane loop: [{drv, lap, tick, lane_s, stop_s}]
+    pit_rows = []
+    if pit is not None:
+        acr = drivers.set_index("driver_number")["name_acronym"]
+        for r in pit.sort_values("t").itertuples():
+            pit_rows.append({"drv": acr.get(r.driver_number), "lap": clean(r.lap_number),
+                             "tick": clean(np.floor((r.t - t0) / tick)), "lane_s": clean(r.lane_duration, 2),
+                             "stop_s": clean(getattr(r, "stop_duration", None), 2)})
     stints = (laps.dropna(subset=["stint"]).groupby(["driver", "stint"])
               .agg(compound=("compound_code", "first"), lap_start=("lap_number", "min"),
                    lap_end=("lap_number", "max"), tyre_age_start=("tyre_age", "first")).reset_index())
@@ -332,7 +343,8 @@ def write_outputs(out, laps, frames, frames_long, outline, best, drivers, rc, me
     def dump(path, fr):
         payload = {"meta": {**replay_meta, "grid": grid_pos}, "track_outline": outline, "frames": fr,
                    "messages": [m for m in messages if m["t"] < len(fr)],
-                   "laps": lap_rows, "stints": stint_rows}
+                   "laps": lap_rows, "stints": stint_rows,
+                   "pit_stops": [p for p in pit_rows if p["tick"] is not None and p["tick"] < len(fr)]}
         path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         return path.stat().st_size / 1e6
 

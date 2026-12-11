@@ -314,10 +314,10 @@ def main() -> None:
                                & F.col("t").between(float(best["t_start"]), float(best["t_start"] + best["lap_duration"])))
                 .orderBy("t").toPandas())
     outline, best = track_outline(laps_pd, loc_best)
-    drivers_pd = drivers.toPandas()
+    drivers_pd, pit_pd = drivers.toPandas(), pit.toPandas()
     spark.stop()
     write_outputs(args.out, laps_pd, frames, frames_long, outline, best, drivers_pd, rc, meta, status_tl, t0, tick,
-                  engine="pyspark")
+                  engine="pyspark", pit=pit_pd)
     timings["serving layer"] = time.perf_counter() - t
     timings["total"] = time.perf_counter() - t_start
 

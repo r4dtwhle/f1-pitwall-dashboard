@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pit-Wall Replay, Kelompok 12</title>
-<meta name="description" content="Replay Mexico City Grand Prix 2024 dari data historis OpenF1: peta lintasan, klasemen, strategi ban dan race trace.">
+<meta name="description" content="Replay Mexico City Grand Prix 2024 dari data historis OpenF1: peta lintasan, timing tower, battle, pit stop, strategi ban dan race trace.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@800&family=Albert+Sans:wght@400;500&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
@@ -35,6 +35,7 @@
   <header class="topbar">
     <h1 id="race-name">Pit-Wall Replay</h1>
     <span class="replay-label" id="replay-label">Replay data historis — simulasi stream, bukan live</span>
+    <dl class="weather" id="weather" aria-label="Cuaca"></dl>
     <div class="topbar-right">
       <span class="status" id="track-status" data-state="GREEN">Green</span>
       <div class="lapcount" aria-live="off"><span class="label">Lap</span><span class="figure num" id="lap-now">1</span><span class="of" id="lap-total">/ 71</span></div>
@@ -49,19 +50,21 @@
         <canvas id="map" aria-label="Peta sirkuit dengan posisi semua mobil" role="img"></canvas>
         <div class="map-tooltip" id="map-tip"></div>
       </div>
-      <div class="transport">
-        <button class="btn btn--primary" id="play" type="button" aria-keyshortcuts="Space">Play</button>
-        <div class="speeds" role="group" aria-label="Kecepatan replay" id="speeds">
-          <button type="button" data-speed="1" aria-pressed="false">1×</button>
-          <button type="button" data-speed="5" aria-pressed="false">5×</button>
-          <button type="button" data-speed="10" aria-pressed="true">10×</button>
-          <button type="button" data-speed="30" aria-pressed="false">30×</button>
-          <button type="button" data-speed="60" aria-pressed="false">60×</button>
+    </section>
+
+    <section class="panel area-tower" aria-labelledby="h-tower">
+      <div class="panel-head">
+        <h2 id="h-tower">Timing tower</h2>
+        <span class="note"><span class="t-best">Ungu</span>: tercepat keseluruhan, <span class="t-pb">hijau</span>: terbaik pribadi, redup: sektor lap sebelumnya</span>
+      </div>
+      <div class="tower-list">
+        <div class="tower-head" aria-hidden="true">
+          <span>P</span><span class="r">±grid</span><span></span><span>Driver</span><span class="r">Ban</span><span class="r">Pit</span>
+          <span class="r">S1</span><span class="r">S2</span><span class="r">S3</span><span class="r">Lap akhir</span><span class="r">Terbaik</span>
+          <span class="r">Gap</span><span class="r">Interval</span><span class="r" title="Perubahan interval ke mobil depan per lap, rata-rata 3 lap">Tren</span>
+          <span class="r" title="Speed trap lap terakhir, km/j">Vmax</span><span></span>
         </div>
-        <div class="seek">
-          <svg id="seek-strip" aria-hidden="true"></svg>
-          <input type="range" id="seek" min="0" max="0" value="0" step="1" aria-label="Posisi waktu replay">
-        </div>
+        <div class="tower-rows" id="tower" role="list"></div>
       </div>
     </section>
 
@@ -70,26 +73,14 @@
       <div class="focus" id="focus"></div>
     </section>
 
-    <section class="panel area-tower" aria-labelledby="h-tower">
-      <div class="panel-head">
-        <h2 id="h-tower">Klasemen</h2>
-        <div class="tower-toggle" role="group" aria-label="Kolom selisih waktu">
-          <button type="button" id="mode-gap" aria-pressed="true">Ke leader</button>
-          <button type="button" id="mode-int" aria-pressed="false">Ke depan</button>
-        </div>
+    <section class="panel area-battle" aria-labelledby="h-battle">
+      <div class="panel-head"><h2 id="h-battle">Battle</h2><span class="note" id="battle-note">Interval di bawah 2,5 s</span></div>
+      <div class="table-wrap">
+        <table class="data" id="battle">
+          <thead><tr><th scope="col" title="Penyerang › mobil di depannya">Pasangan</th><th scope="col" class="r">Interval</th><th scope="col">Status</th><th scope="col" class="r" title="Perubahan interval per lap, rata-rata 3 lap">Tren</th><th scope="col">Ban</th><th scope="col" class="r" title="Selisih speed trap lap terakhir, km/j">ΔVmax</th></tr></thead>
+          <tbody></tbody>
+        </table>
       </div>
-      <div class="tower-head" aria-hidden="true">
-        <span>Pos</span><span class="r">±grid</span><span></span><span>Driver</span><span class="r" id="gap-head">Gap</span><span class="r">Ban</span><span class="r"></span>
-      </div>
-      <div class="tower-list"><div class="tower-rows" id="tower" role="list"></div></div>
-    </section>
-
-    <section class="panel area-strategy" aria-labelledby="h-strategy">
-      <div class="panel-head">
-        <h2 id="h-strategy">Strategi ban</h2>
-        <div class="legend" id="tyre-legend"></div>
-      </div>
-      <div class="panel-body"><svg class="chart" id="strategy" role="img" aria-label="Stint ban tiap pembalap sampai lap saat ini"></svg></div>
     </section>
 
     <section class="panel area-trace" aria-labelledby="h-trace">
@@ -100,13 +91,58 @@
       </div>
     </section>
 
-    <section class="panel area-feed" aria-labelledby="h-weather">
-      <div class="panel-head"><h2 id="h-weather">Cuaca</h2></div>
-      <dl class="weather" id="weather"></dl>
+    <section class="panel area-window" aria-labelledby="h-window">
+      <div class="panel-head"><h2 id="h-window">Pit window</h2><span class="note" id="window-note">Skenario, bukan prediksi</span></div>
+      <p class="window-verdict" id="window-verdict"></p>
+      <div class="panel-body"><svg class="chart" id="window" role="img" aria-label="Posisi mobil lain relatif terhadap pembalap dipilih dan zona keluar pit"></svg></div>
+    </section>
+
+    <section class="panel area-rc" aria-labelledby="h-rc">
       <div class="panel-head"><h2 id="h-rc">Race control</h2><span class="note" id="rc-count"></span></div>
       <ul class="rc-list" id="rc" aria-live="polite"></ul>
     </section>
+
+    <section class="panel area-pits" aria-labelledby="h-pits">
+      <div class="panel-head"><h2 id="h-pits">Pit stops</h2><span class="note" id="pits-note"></span></div>
+      <div class="table-wrap">
+        <table class="data" id="pits">
+          <thead><tr><th scope="col" class="r">Lap</th><th scope="col">Driver</th><th scope="col">Ban</th><th scope="col" class="r" title="Waktu mobil diam di boks">Diam</th><th scope="col" class="r" title="Waktu dari masuk sampai keluar pit lane">Pit lane</th><th scope="col" class="r" title="Waktu yang hilang dibanding lap normal">Rugi</th><th scope="col">Catatan</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel area-strat" aria-labelledby="h-strat">
+      <div class="panel-head">
+        <h2 id="h-strat">Strategi &amp; pace</h2>
+        <div class="seg" role="tablist" aria-label="Tampilan panel strategi">
+          <button type="button" role="tab" id="tab-strategy" aria-selected="true" aria-controls="strategy">Stint ban</button>
+          <button type="button" role="tab" id="tab-pace" aria-selected="false" aria-controls="pace">Distribusi lap</button>
+        </div>
+      </div>
+      <div class="legend" id="strat-legend"></div>
+      <div class="panel-body">
+        <svg class="chart" id="strategy" role="tabpanel" aria-labelledby="tab-strategy"></svg>
+        <svg class="chart" id="pace" role="tabpanel" aria-labelledby="tab-pace" hidden></svg>
+      </div>
+    </section>
   </main>
+
+  <footer class="transport">
+    <button class="btn btn--primary" id="play" type="button" aria-keyshortcuts="Space">Play</button>
+    <div class="speeds" role="group" aria-label="Kecepatan replay" id="speeds">
+      <button type="button" data-speed="1" aria-pressed="false">1×</button>
+      <button type="button" data-speed="5" aria-pressed="false">5×</button>
+      <button type="button" data-speed="10" aria-pressed="true">10×</button>
+      <button type="button" data-speed="30" aria-pressed="false">30×</button>
+      <button type="button" data-speed="60" aria-pressed="false">60×</button>
+    </div>
+    <div class="seek">
+      <svg id="seek-strip" aria-hidden="true"></svg>
+      <input type="range" id="seek" min="0" max="0" value="0" step="1" aria-label="Posisi waktu replay">
+    </div>
+    <span class="keys">Spasi: play/pause, ←/→: pindah lap</span>
+  </footer>
 </div>
 
 <script src="./dashboard.js"></script>

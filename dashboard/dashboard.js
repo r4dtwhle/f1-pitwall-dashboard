@@ -1,11 +1,12 @@
 /* Pit-Wall Replay — dashboard engine (Kelompok 12)
  *
- * Reads the precomputed replay (etl/build_frames.py) and plays it back in the browser:
- *   replay.json                 frames every TICK seconds + per-lap table + stints + race control
+ * Reads the precomputed replay (etl/build_frames.py or etl/build_frames_spark.py) and plays it back:
+ *   replay.json                 frames every TICK seconds + per-lap table + stints + pit stops + race control
  *   analytics/degradation.json  optional: tyre degradation per stint (analytics/tyre_degradation.py)
  *   analytics/pit_analysis.json optional: pit loss per stop (analytics/pit_stops.py)
- * No computation of the race happens here beyond interpolation for smooth motion: everything heavy
- * is done in the pipeline. The replay is historical data played as a simulated stream, not live.
+ * Everything shown is derived from data up to the current replay time: sector colours, best laps,
+ * battles and the pit window never look ahead. The pit window is a scenario from the measured pit
+ * loss, not a forecast. The replay is historical data played as a simulated stream, not live.
  *
  * URL options:  ?file=<path to replay json>   #drv=NOR&t=1200  (followed driver, tick)
  */
@@ -18,6 +19,10 @@
   const DEG_SRC = RACE_DIR + "analytics/degradation.json";
   const PIT_SRC = RACE_DIR + "analytics/pit_analysis.json";
   const TRACE_MAX_GAP = 60;           // seconds; larger gaps (lapped cars) are drawn at the bottom edge
+  const BATTLE_GAP = 2.5;             // seconds; interval under which a pair is listed as a battle
+  const PACE_SPAN = 5;                // seconds shown right of the fastest lap in the distribution
+  // per-lap row layout in replay.json "laps"
+  const L = { LAP: 0, END: 1, POS: 2, GAP: 3, TIME: 4, CMP: 5, PIN: 6, POUT: 7, S1: 8, S2: 9, S3: 10, SPD: 11, GREEN: 12 };
   const TYRE_NAME = { S: "Soft", M: "Medium", H: "Hard", I: "Inter", W: "Wet", "?": "?" };
   const TYRE_VAR = { S: "--tyre-s", M: "--tyre-m", H: "--tyre-h", I: "--tyre-i", W: "--tyre-w", "?": "--tyre-unknown" };
   const STATUS_TEXT = { GREEN: "Green flag", SC: "Safety car", VSC: "Virtual SC", RED: "Red flag", CHEQUERED: "Chequered" };
@@ -41,13 +46,17 @@
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
     return `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
   };
+  const fmtNum = (v, d = 1) => (v == null ? "—" : v.toFixed(d).replace(".", ","));
   const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const tyreDot = (c) => `<span class="tyre-dot" style="--tyre: var(${TYRE_VAR[c] || TYRE_VAR["?"]})">${c || "?"}</span>`;
+  const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
   // ---------------------------------------------------------------- state
   const S = {
     R: null, frames: [], cur: 0, tick: -1, lapKey: -1, playing: false, speed: 10, last: null,
-    sel: null, mode: "gap", deg: null, pit: null, colors: {}, bounds: null,
-    lapIdx: {}, endTicks: {}, gridOrder: [], scRanges: [], lapStartTick: [], rcShown: -1,
+    sel: null, deg: null, pit: null, colors: {}, bounds: null, tab: "strategy",
+    lapIdx: {}, endTicks: {}, gridOrder: [], scRanges: [], lapStartTick: [], rcShown: -1, pitsKey: "",
+    sectorEvents: [], lapEvents: [], timing: null, pitStops: [],
   };
 
   // ---------------------------------------------------------------- loading
@@ -74,11 +83,35 @@
 
   // ---------------------------------------------------------------- derived data
   function prepare() {
-    const { R } = S;
+    const { R } = S, T = R.meta.tick_seconds;
     for (const [drv, rows] of Object.entries(R.laps || {})) {
-      S.lapIdx[drv] = new Map(rows.map((r) => [r[0], r]));
-      S.endTicks[drv] = rows.filter((r) => r[1] != null).map((r) => r[1]);
+      S.lapIdx[drv] = new Map(rows.map((r) => [r[L.LAP], r]));
+      S.endTicks[drv] = rows.filter((r) => r[L.END] != null).map((r) => r[L.END]);
+      // when each sector and each lap was completed, in ticks, so timing colours never look ahead
+      let start = 0;
+      for (const r of rows) {
+        const end = r[L.END];
+        if (start != null) {
+          const s1t = r[L.S1] != null ? start + r[L.S1] / T : null;
+          const s2t = r[L.S2] == null ? null
+            : end != null && r[L.S3] != null ? end - r[L.S3] / T : s1t != null ? s1t + r[L.S2] / T : null;
+          if (s1t != null) S.sectorEvents.push({ t: s1t, drv, k: 0, v: r[L.S1], lap: r[L.LAP] });
+          if (s2t != null) S.sectorEvents.push({ t: s2t, drv, k: 1, v: r[L.S2], lap: r[L.LAP] });
+          if (end != null && r[L.S3] != null) S.sectorEvents.push({ t: end, drv, k: 2, v: r[L.S3], lap: r[L.LAP] });
+        }
+        if (end != null) S.lapEvents.push({ t: end, drv, v: r[L.TIME], spd: r[L.SPD], lap: r[L.LAP] });
+        start = end;
+      }
     }
+    S.sectorEvents.sort((a, b) => a.t - b.t);
+    S.lapEvents.sort((a, b) => a.t - b.t);
+
+    // pit stops: from replay.json, or from the per-lap pit flags of older replay files
+    S.pitStops = (R.pit_stops && R.pit_stops.length) ? R.pit_stops
+      : Object.entries(R.laps).flatMap(([drv, rows]) => rows.filter((r) => r[L.PIN] && r[L.END] != null)
+        .map((r) => ({ drv, lap: r[L.LAP], tick: r[L.END], lane_s: null, stop_s: null })));
+    S.pitStops = [...S.pitStops].sort((a, b) => a.tick - b.tick);
+
     const grid = R.meta.grid || {};
     S.gridOrder = [...R.meta.drivers].sort((a, b) => (grid[a] ?? 99) - (grid[b] ?? 99));
     S.sel = S.gridOrder[0];
@@ -120,6 +153,54 @@
   }
   const completed = (drv, i) => Math.floor(progress(drv, i));
 
+  /** sector and lap timing as known at tick i: latest values, personal bests and overall bests */
+  function timingAt(i) {
+    const sec = {}, pbSec = {}, bestSec = [Infinity, Infinity, Infinity], last = {}, pbLap = {};
+    let bestLap = Infinity;
+    for (const e of S.sectorEvents) {
+      if (e.t > i) break;
+      (sec[e.drv] ||= [null, null, null])[e.k] = e;
+      const pb = (pbSec[e.drv] ||= [Infinity, Infinity, Infinity]);
+      if (e.v < pb[e.k]) pb[e.k] = e.v;
+      if (e.v < bestSec[e.k]) bestSec[e.k] = e.v;
+    }
+    for (const e of S.lapEvents) {
+      if (e.t > i) break;
+      last[e.drv] = e;
+      if (e.v != null) {
+        if (e.v < (pbLap[e.drv] ?? Infinity)) pbLap[e.drv] = e.v;
+        if (e.v < bestLap) bestLap = e.v;
+      }
+    }
+    return { sec, pbSec, bestSec, last, pbLap, bestLap };
+  }
+  const timingClass = (v, pb, best) => (v == null ? "" : v === best ? "t-best" : v === pb ? "t-pb" : "");
+
+  /** interval to the car directly ahead at the end of `lap`, from the per-lap table */
+  function intervalAt(drv, lap) {
+    const me = S.lapIdx[drv] && S.lapIdx[drv].get(lap);
+    if (!me || me[L.POS] == null || me[L.GAP] == null || me[L.POS] <= 1) return null;
+    for (const [other, idx] of Object.entries(S.lapIdx)) {
+      const r = idx.get(lap);
+      if (r && r[L.POS] === me[L.POS] - 1 && r[L.GAP] != null) return { ahead: other, v: me[L.GAP] - r[L.GAP] };
+    }
+    return null;
+  }
+  /** how fast the interval to the car ahead shrank per lap over the last 3 completed laps (+ = closing) */
+  function closingRate(drv, done) {
+    if (done < 4) return null;
+    const now = intervalAt(drv, done), before = intervalAt(drv, done - 3);
+    if (!now || !before || now.ahead !== before.ahead) return null;
+    return { rate: (before.v - now.v) / 3, ahead: now.ahead };
+  }
+  const pitsDone = (drv, i) => S.pitStops.filter((p) => p.drv === drv && p.tick <= i).length;
+  const pitLoss = () => {
+    if (S.pit && S.pit.summary) return { v: S.pit.summary.median_pit_loss_s, range: S.pit.summary.pit_loss_range_s, src: "median pit stop normal di balapan ini" };
+    const lanes = S.pitStops.map((p) => p.lane_s).filter((v) => v != null && v < 40);
+    const v = median(lanes) ?? 22;
+    return { v, range: [v - 2.5, v + 2.5], src: "perkiraan dari waktu pit lane" };
+  };
+
   // ---------------------------------------------------------------- static parts
   function buildStatic() {
     const { R } = S;
@@ -136,16 +217,14 @@
       b.type = "button"; b.className = "tower-row"; b.dataset.drv = drv; b.setAttribute("role", "listitem");
       b.setAttribute("aria-pressed", "false");
       b.style.setProperty("--team", teamColor(drv));
-      b.innerHTML = `<span class="pos num"></span><span class="delta"></span><span class="swatch"></span>
-        <span class="code">${drv}</span><span class="gap r"></span><span class="tyre"></span><span class="flag"></span>`;
+      b.innerHTML = `<span class="pos"></span><span class="delta"></span><span class="swatch"></span>
+        <span class="code">${drv}</span><span class="tyre"></span><span class="pits r"></span>
+        <span class="s1 r"></span><span class="s2 r"></span><span class="s3 r"></span>
+        <span class="lastlap r"></span><span class="bestlap r"></span><span class="gap r"></span><span class="int r"></span>
+        <span class="trend r"></span><span class="spd r"></span><span class="flag"></span>`;
       b.addEventListener("click", () => select(drv));
       tower.appendChild(b);
     }
-
-    // tyre legend from the compounds actually used
-    const used = [...new Set(R.stints.map((s) => s.compound))].sort((a, b) => "SMHIW".indexOf(a) - "SMHIW".indexOf(b));
-    $("tyre-legend").innerHTML = used.map((c) =>
-      `<span><span class="tyre-dot" style="--tyre: var(${TYRE_VAR[c]})">${c}</span>${TYRE_NAME[c]}</span>`).join("");
 
     // controls
     $("play").addEventListener("click", toggle);
@@ -155,13 +234,17 @@
       for (const x of $("speeds").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
     });
     $("seek").addEventListener("input", (e) => { render(Number(e.target.value)); writeHash(); });
-    $("mode-gap").addEventListener("click", () => setMode("gap"));
-    $("mode-int").addEventListener("click", () => setMode("int"));
+    $("tab-strategy").addEventListener("click", () => setTab("strategy"));
+    $("tab-pace").addEventListener("click", () => setTab("pace"));
+    for (const id of ["battle", "pits"]) {
+      $(id).addEventListener("click", (e) => { const tr = e.target.closest("tr[data-drv]"); if (tr) select(tr.dataset.drv); });
+    }
     document.addEventListener("keydown", onKey);
     setupMapPointer();
     setupTraceHover();
+    setTab("strategy");
     const ro = new ResizeObserver(() => { sizeCanvas(); S.lapKey = -1; render(S.cur, true); });
-    for (const id of ["map", "strategy", "trace"]) ro.observe($(id).parentElement);
+    for (const id of ["map", "strategy", "trace", "window"]) ro.observe($(id).parentElement);
     sizeCanvas();
   }
 
@@ -193,16 +276,23 @@
       if (t != null) { e.preventDefault(); render(t, true); writeHash(); }
     }
   }
-  function setMode(m) {
-    S.mode = m;
-    $("mode-gap").setAttribute("aria-pressed", String(m === "gap"));
-    $("mode-int").setAttribute("aria-pressed", String(m === "int"));
-    $("gap-head").textContent = m === "gap" ? "Gap" : "Interval";
-    S.tick = -1; render(S.cur);
+  function setTab(tab) {
+    S.tab = tab;
+    $("tab-strategy").setAttribute("aria-selected", String(tab === "strategy"));
+    $("tab-pace").setAttribute("aria-selected", String(tab === "pace"));
+    $("strategy").toggleAttribute("hidden", tab !== "strategy");   // SVG elements have no .hidden property
+    $("pace").toggleAttribute("hidden", tab !== "pace");
+    if (tab === "strategy") {
+      const used = [...new Set(S.R.stints.map((s) => s.compound))].sort((a, b) => "SMHIW".indexOf(a) - "SMHIW".indexOf(b));
+      $("strat-legend").innerHTML = used.map((c) => `<span>${tyreDot(c)}${TYRE_NAME[c]}</span>`).join("");
+    } else {
+      $("strat-legend").innerHTML = `<span>Titik = satu lap hijau tanpa pit, garis = median, urut posisi saat ini</span>`;
+    }
+    if (S.tick >= 0) drawStratPanel();
   }
   function select(drv) {
     if (!S.R.meta.teams[drv]) return;
-    S.sel = drv; S.tick = -1; S.lapKey = -1;
+    S.sel = drv; S.tick = -1; S.lapKey = -1; S.pitsKey = "";
     render(S.cur, true); writeHash();
   }
   function readHash() {
@@ -223,17 +313,22 @@
     if (i !== S.tick || force) {
       S.tick = i;
       const F = S.frames[i];
+      S.timing = timingAt(i);
       updateTop(F);
-      updateTower(F);
+      updateTower(F, i);
       updateFocus(F, i);
-      updateWeather(F);
+      updateBattle(F, i);
+      updatePits(i);
       updateRaceControl(i);
+      drawWindow(F);
       $("seek").value = i;
       const key = F.cars.reduce((n, c) => n + completed(c.drv, i), 0) + (S.sel || "");
-      if (key !== S.lapKey || force) { S.lapKey = key; drawSeekStrip(); }
-      drawStrategy(); drawTrace();   // SVG charts only change when the tick changes
+      if (key !== S.lapKey || force) { S.lapKey = key; drawSeekStrip(); if (S.tab === "pace") drawPace(); }
+      if (S.tab === "strategy") drawStrategy();
+      drawTrace();
     }
   }
+  function drawStratPanel() { if (S.tab === "strategy") drawStrategy(); else drawPace(); }
 
   function updateTop(F) {
     const st = $("track-status");
@@ -241,6 +336,15 @@
     st.textContent = STATUS_TEXT[F.track_status] || F.track_status || "—";
     $("lap-now").textContent = F.lap;
     $("race-clock").textContent = fmtClock(F.clock_s);
+    const w = F.weather || {};
+    const item = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+    $("weather").innerHTML = [
+      item("Lintasan", w.track_temp != null ? `${w.track_temp.toFixed(1)}°C` : "—"),
+      item("Udara", w.air_temp != null ? `${w.air_temp.toFixed(1)}°C` : "—"),
+      item("Lembap", w.humidity != null ? `${Math.round(w.humidity)}%` : "—"),
+      item("Angin", w.wind_speed != null ? `${w.wind_speed.toFixed(1)} m/s` : "—"),
+      item("Hujan", w.rain ? "Ya" : "Tidak"),
+    ].join("");
   }
 
   // ---------------------------------------------------------------- track map
@@ -250,9 +354,16 @@
     const r = map.getBoundingClientRect();
     map.width = Math.max(1, r.width * devicePixelRatio);
     map.height = Math.max(1, r.height * devicePixelRatio);
+    if (!S.bounds) return;
+    // turn the circuit a quarter when that lets it fill a tall (or wide) panel better
+    const b = S.bounds, bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+    const fit = (w, h) => Math.min(map.width / w, map.height / h);
+    S.rot = fit(bh, bw) > fit(bw, bh) * 1.15;
+    S.pb = S.rot ? { x0: b.y0, x1: b.y1, y0: -b.x1, y1: -b.x0 } : b;
   }
   function project(x, y) {
-    const d = devicePixelRatio, pad = 36 * d, W = map.width - 2 * pad, H = map.height - 2 * pad, b = S.bounds;
+    if (S.rot) [x, y] = [y, -x];
+    const d = devicePixelRatio, pad = 28 * d, W = map.width - 2 * pad, H = map.height - 2 * pad, b = S.pb || S.bounds;
     const s = Math.min(W / (b.x1 - b.x0), H / (b.y1 - b.y0));
     const ox = pad + (W - s * (b.x1 - b.x0)) / 2, oy = pad + (H - s * (b.y1 - b.y0)) / 2;
     return [ox + (x - b.x0) * s, map.height - (oy + (y - b.y0) * s)];
@@ -263,7 +374,7 @@
     ctx.clearRect(0, 0, map.width, map.height);
     const pts = S.R.track_outline.map((p) => project(p.x, p.y));
     ctx.lineJoin = "round"; ctx.lineCap = "round";
-    for (const [w, col] of [[16, c.trackEdge], [12, c.track]]) {
+    for (const [w, col] of [[14, c.trackEdge], [10, c.track]]) {
       ctx.lineWidth = w * d; ctx.strokeStyle = col; ctx.beginPath();
       pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.stroke();
@@ -272,8 +383,8 @@
     const [sx, sy] = pts[0], [nx, ny] = pts[2] || pts[1];
     const ang = Math.atan2(ny - sy, nx - sx) + Math.PI / 2;
     ctx.strokeStyle = c.ink; ctx.lineWidth = 3 * d; ctx.beginPath();
-    ctx.moveTo(sx - Math.cos(ang) * 9 * d, sy - Math.sin(ang) * 9 * d);
-    ctx.lineTo(sx + Math.cos(ang) * 9 * d, sy + Math.sin(ang) * 9 * d); ctx.stroke();
+    ctx.moveTo(sx - Math.cos(ang) * 8 * d, sy - Math.sin(ang) * 8 * d);
+    ctx.lineTo(sx + Math.cos(ang) * 8 * d, sy + Math.sin(ang) * 8 * d); ctx.stroke();
 
     const i = Math.floor(S.cur), a = S.cur - i;
     const F = S.frames[i], N = S.frames[Math.min(i + 1, S.frames.length - 1)];
@@ -290,15 +401,14 @@
       const [px, py] = project(x, y);
       const isSel = car.drv === S.sel;
       ctx.globalAlpha = car.in_pit ? 0.55 : 1;
-      ctx.beginPath(); ctx.arc(px, py, (isSel ? 8 : 6) * d, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(px, py, (isSel ? 7 : 5) * d, 0, Math.PI * 2);
       ctx.fillStyle = teamColor(car.drv); ctx.fill();
       ctx.lineWidth = 2 * d; ctx.strokeStyle = isSel ? c.accent : c.paper; ctx.stroke();
-      // label
-      ctx.font = `${isSel ? 800 : 500} ${(isSel ? 13 : 10) * d}px ${isSel ? c.font : c.body}`;
+      ctx.font = `${isSel ? 800 : 500} ${(isSel ? 12 : 9) * d}px ${isSel ? c.font : c.body}`;
       const label = car.in_pit ? `${car.drv} pit` : car.drv;
-      const tw = ctx.measureText(label).width, lx = px + 10 * d, ly = py - 8 * d;
+      const tw = ctx.measureText(label).width, lx = px + 9 * d, ly = py - 7 * d;
       if (isSel) {
-        ctx.fillStyle = c.accent; ctx.fillRect(lx - 3 * d, ly - 12 * d, tw + 6 * d, 16 * d);
+        ctx.fillStyle = c.accent; ctx.fillRect(lx - 3 * d, ly - 11 * d, tw + 6 * d, 15 * d);
         ctx.fillStyle = c.accentInk;
       } else ctx.fillStyle = c.muted;
       ctx.fillText(label, lx, ly);
@@ -320,95 +430,104 @@
       if (!best) { tip.classList.remove("on"); return; }
       const c = best.car, team = S.R.meta.teams[c.drv];
       tip.textContent = `P${c.pos ?? "–"} ${c.drv} (${team ? team.team : ""}), ${TYRE_NAME[c.compound]} ${c.tyre_age ?? ""} lap${c.in_pit ? ", di pit" : ""}`;
-      tip.style.left = `${mx + 14}px`; tip.style.top = `${my + 10}px`; tip.classList.add("on");
+      tip.style.left = `${Math.min(mx + 14, r0(map).width - 220)}px`; tip.style.top = `${my + 10}px`; tip.classList.add("on");
     });
     map.addEventListener("mouseleave", () => tip.classList.remove("on"));
     map.addEventListener("click", (e) => { const { best } = hit(e); if (best) select(best.drv); });
   }
+  const r0 = (el) => el.getBoundingClientRect();
 
-  // ---------------------------------------------------------------- tower
-  function updateTower(F) {
-    const grid = S.R.meta.grid || {};
+  // ---------------------------------------------------------------- timing tower
+  function updateTower(F, i) {
+    const grid = S.R.meta.grid || {}, T = S.timing;
     $("tower").classList.toggle("is-live", S.playing);
     const rows = new Map([...$("tower").children].map((r) => [r.dataset.drv, r]));
     F.cars.forEach((c, idx) => {
       const row = rows.get(c.drv); if (!row) return;
+      const q = (cls) => row.querySelector(cls);
       row.style.transform = `translateY(calc(var(--row-h) * ${idx}))`;
       row.setAttribute("aria-pressed", String(c.drv === S.sel));
       row.classList.toggle("is-out", c.status === "out");
-      const ahead = F.cars[idx - 1];
-      let gap;
-      if (c.status === "out") gap = "Out";
-      else if (c.laps_down) gap = `+${c.laps_down} lap`;
-      else if (idx === 0) gap = S.mode === "gap" ? "Leader" : "Interval";
-      else if (S.mode === "gap") gap = c.gap_leader != null ? fmtGap(c.gap_leader) : "";
-      else gap = ahead && c.gap_leader != null && ahead.gap_leader != null && !ahead.laps_down
-        ? fmtGap(c.gap_leader - ahead.gap_leader) : "";
+      const ahead = F.cars[idx - 1], out = c.status === "out", done = completed(c.drv, i);
+
+      let gap = "", int = "";
+      if (out) gap = "Out";
+      else if (c.laps_down) { gap = `+${c.laps_down} lap`; int = ""; }
+      else if (idx === 0) { gap = "Leader"; int = ""; }
+      else {
+        gap = c.gap_leader != null ? fmtGap(c.gap_leader, 3) : "";
+        int = ahead && c.gap_leader != null && ahead.gap_leader != null && !ahead.laps_down ? fmtGap(c.gap_leader - ahead.gap_leader, 3) : "";
+      }
       const g = grid[c.drv], delta = g != null && c.pos != null ? g - c.pos : null;
-      const flag = c.status === "out" ? "OUT" : c.in_pit ? "PIT" : c.status === "finished" ? "FIN" : "";
-      const label = `P${c.pos ?? "-"} ${c.drv}, ${gap}, ${TYRE_NAME[c.compound]} ${c.tyre_age ?? ""} lap${flag ? ", " + flag : ""}`;
-      row.setAttribute("aria-label", label);
-      row.querySelector(".pos").textContent = c.pos ?? "–";
-      row.querySelector(".delta").textContent = delta == null ? "" : delta === 0 ? "=" : (delta > 0 ? "+" : "−") + Math.abs(delta);
-      row.querySelector(".gap").textContent = gap;
-      row.querySelector(".tyre").innerHTML = c.status === "out" ? "" :
-        `${c.tyre_age ?? ""}<span class="tyre-dot" style="--tyre: var(${TYRE_VAR[c.compound] || TYRE_VAR["?"]})">${c.compound}</span>`;
-      const fl = row.querySelector(".flag"); fl.textContent = { OUT: "Out", PIT: "Pit", FIN: "Fin" }[flag] || ""; fl.dataset.flag = flag;
+      const d = q(".delta");
+      d.textContent = delta == null ? "" : delta === 0 ? "=" : (delta > 0 ? "+" : "−") + Math.abs(delta);
+      d.dataset.dir = delta > 0 ? "up" : delta < 0 ? "down" : "";
+
+      // sectors: the latest completed value of each sector, dimmed when it belongs to the previous lap
+      const sec = T.sec[c.drv] || [null, null, null], pb = T.pbSec[c.drv] || [];
+      const newest = Math.max(0, ...sec.filter(Boolean).map((e) => e.lap));
+      ["s1", "s2", "s3"].forEach((cls, k) => {
+        const e = sec[k], el = q("." + cls);
+        if (!e || out) { el.textContent = ""; el.className = cls + " r"; return; }
+        el.textContent = e.v.toFixed(3);
+        el.className = `${cls} r ${timingClass(e.v, pb[k], T.bestSec[k])}${e.lap < newest ? " t-old" : ""}`;
+      });
+      const last = T.last[c.drv];
+      const ll = q(".lastlap");
+      ll.textContent = last && last.v != null ? fmtLap(last.v) : "";
+      ll.className = `lastlap r ${last ? timingClass(last.v, T.pbLap[c.drv], T.bestLap) : ""}`;
+      const bl = q(".bestlap");
+      bl.textContent = T.pbLap[c.drv] != null ? fmtLap(T.pbLap[c.drv]) : "";
+      bl.className = `bestlap r ${T.pbLap[c.drv] === T.bestLap ? "t-best" : ""}`;
+      q(".gap").textContent = gap;
+      q(".int").textContent = int;
+
+      const tr = out || idx === 0 ? null : closingRate(c.drv, done), te = q(".trend");
+      if (!tr || Math.abs(tr.rate) < 0.05) { te.textContent = tr ? "0.00" : ""; te.className = "trend r"; }
+      else { te.textContent = `${tr.rate > 0 ? "▲" : "▼"}${Math.abs(tr.rate).toFixed(2)}`; te.className = `trend r ${tr.rate > 0 ? "t-up" : "t-down"}`; }
+      q(".spd").textContent = last && last.spd != null && !out ? Math.round(last.spd) : "";
+      q(".pits").textContent = pitsDone(c.drv, i);
+      q(".pos").textContent = c.pos ?? "–";
+      q(".tyre").innerHTML = out ? "" : `${c.tyre_age ?? ""}${tyreDot(c.compound)}`;
+      const flag = out ? "OUT" : c.in_pit ? "PIT" : c.status === "finished" ? "FIN" : "";
+      const fl = q(".flag"); fl.textContent = { OUT: "Out", PIT: "Pit", FIN: "Fin" }[flag] || ""; fl.dataset.flag = flag;
+      row.setAttribute("aria-label", `P${c.pos ?? "-"} ${c.drv}, gap ${gap || "-"}, interval ${int || "-"}, ${TYRE_NAME[c.compound]} ${c.tyre_age ?? ""} lap, lap terakhir ${ll.textContent || "-"}${flag ? ", " + flag : ""}`);
     });
   }
 
   // ---------------------------------------------------------------- focus panel
-  function intervalAt(drv, lap) {
-    // interval to the car directly ahead at the end of `lap`, from the per-lap table
-    const me = S.lapIdx[drv] && S.lapIdx[drv].get(lap);
-    if (!me || me[2] == null || me[3] == null || me[2] <= 1) return null;
-    for (const [other, idx] of Object.entries(S.lapIdx)) {
-      const r = idx.get(lap);
-      if (r && r[2] === me[2] - 1 && r[3] != null) return { ahead: other, v: me[3] - r[3] };
-    }
-    return null;
-  }
   function updateFocus(F, i) {
     const drv = S.sel, c = F.cars.find((x) => x.drv === drv);
-    if (!c) { $("focus").innerHTML = `<p class="hint">Pilih pembalap di klasemen atau di peta.</p>`; return; }
+    if (!c) { $("focus").innerHTML = `<p class="hint">Pilih pembalap di timing tower atau di peta.</p>`; return; }
     const team = S.R.meta.teams[drv] || {}, grid = (S.R.meta.grid || {})[drv];
-    const done = completed(drv, i);
-    const rows = (S.R.laps[drv] || []).filter((r) => r[0] <= done);
-    const last = rows.length ? rows[rows.length - 1] : null;
-    const best = rows.filter((r) => r[4] != null && !r[6] && !r[7]).reduce((m, r) => (m == null || r[4] < m ? r[4] : m), null);
+    const done = completed(drv, i), T = S.timing;
     const idx = F.cars.indexOf(c), ahead = F.cars[idx - 1];
 
-    // descriptive trend: change of the interval to the car ahead over the last 3 completed laps
     let trend = "Belum cukup data";
     if (c.pos === 1) trend = "Memimpin, tidak ada mobil di depan";
-    else if (done >= 4) {
-      const now = intervalAt(drv, done), before = intervalAt(drv, done - 3);
-      if (now && before && now.ahead === before.ahead) {
-        const rate = (before.v - now.v) / 3;
-        trend = Math.abs(rate) < 0.05 ? `Stabil ke ${now.ahead}` :
-          `${rate > 0 ? "Mendekat" : "Menjauh"} ${Math.abs(rate).toFixed(2)} s/lap ke ${now.ahead}`;
-      } else if (now) trend = `Mobil di depan berganti (${now.ahead})`;
+    else {
+      const tr = closingRate(drv, done);
+      if (tr) trend = Math.abs(tr.rate) < 0.05 ? `Stabil ke ${tr.ahead}` : `${tr.rate > 0 ? "Mendekat" : "Menjauh"} ${Math.abs(tr.rate).toFixed(2)} s/lap ke ${tr.ahead}`;
+      else if (done >= 4 && intervalAt(drv, done)) trend = `Mobil di depan berganti (${intervalAt(drv, done).ahead})`;
     }
     const stint = S.R.stints.filter((s) => s.drv === drv && s.lap_start <= Math.max(1, c.lap)).pop();
-    let degText = "", degSub = "Butuh analytics/tyre_degradation.py";
+    let degText = "—", degSub = "Butuh analytics/tyre_degradation.py";
     if (S.deg && stint) {
       const ds = S.deg.stints.find((s) => s.stint_id === `${drv}-${stint.stint}`);
       if (ds && ds.deg_s_per_lap != null) { degText = fmtGap(ds.deg_s_per_lap, 3) + " s/lap"; degSub = "Seluruh stint ini, dikoreksi bahan bakar"; }
-      else { degText = "—"; degSub = "Stint terlalu pendek untuk dihitung"; }
+      else degSub = "Stint terlalu pendek untuk dihitung";
     }
-    let stops;
-    if (S.pit) {
-      stops = S.pit.stops.filter((p) => p.driver === drv && p.in_lap <= done)
-        .map((p) => `Lap ${p.in_lap}: rugi ${p.pit_loss_s.toFixed(1)} s${p.penalty_served_s ? ` (termasuk penalti ${p.penalty_served_s} s)` : ""}`);
-    } else {
-      stops = (S.R.laps[drv] || []).filter((r) => r[6] && r[0] <= done).map((r) => `Lap ${r[0]}`);
-    }
+    const stops = S.pitStops.filter((p) => p.drv === drv && p.tick <= i).map((p) => {
+      const a = S.pit && S.pit.stops.find((s) => s.driver === drv && s.in_lap === p.lap);
+      return `Lap ${p.lap}${a ? `: rugi ${fmtNum(a.pit_loss_s)} s${a.penalty_served_s ? ` (penalti ${a.penalty_served_s} s)` : ""}` : ""}`;
+    });
     let gapText = "Leader";
     if (c.status === "out") gapText = "Out";
     else if (c.laps_down) gapText = `+${c.laps_down} lap`;
     else if (idx > 0 && c.gap_leader != null) gapText = `${fmtGap(c.gap_leader)} s`;
     const intText = ahead && c.gap_leader != null && ahead.gap_leader != null && !ahead.laps_down && !c.laps_down && c.status !== "out"
       ? `${fmtGap(c.gap_leader - ahead.gap_leader)} s` : "—";
+    const last = T.last[drv];
 
     $("focus").style.setProperty("--team", teamColor(drv));
     $("focus").innerHTML = `
@@ -416,30 +535,141 @@
         <span class="who">${escapeHtml(team.name || "")}<br>${escapeHtml(team.team || "")} · #${team.number ?? ""}</span></div>
       <dl class="facts">
         <div><dt>Posisi</dt><dd>P${c.pos ?? "–"}<small>Start P${grid ?? "–"}</small></dd></div>
-        <div><dt>Gap ke leader</dt><dd>${gapText}</dd></div>
-        <div><dt>Ke mobil depan</dt><dd>${intText}<small>${ahead ? ahead.drv : ""}</small></dd></div>
-        <div><dt>Ban</dt><dd>${TYRE_NAME[c.compound]} ${c.tyre_age ?? ""}<small>lap umur ban, stint ${stint ? stint.stint : "–"}</small></dd></div>
-        <div class="wide"><dt>Tren 3 lap terakhir</dt><dd>${trend}<small>Deskriptif dari data, bukan prediksi</small></dd></div>
-        <div><dt>Lap terakhir</dt><dd>${fmtLap(last && last[4])}</dd></div>
-        <div><dt>Lap terbaik</dt><dd>${fmtLap(best)}</dd></div>
-        <div class="wide"><dt>Degradasi ban</dt><dd>${degText || "—"}<small>${degSub}</small></dd></div>
-        <div class="wide"><dt>Pit stop</dt><dd>${stops.length ? stops.map(escapeHtml).join("<br>") : "Belum pit"}</dd></div>
-      </dl>
-      <p class="hint">Klik baris klasemen atau mobil di peta untuk ganti pembalap. Spasi untuk play/pause, panah kiri/kanan untuk pindah lap.</p>`;
+        <div><dt>Gap leader</dt><dd>${gapText}</dd></div>
+        <div><dt>Ke depan</dt><dd>${intText}<small>${ahead ? ahead.drv : "&nbsp;"}</small></dd></div>
+        <div><dt>Ban</dt><dd>${TYRE_NAME[c.compound]} ${c.tyre_age ?? ""}<small>stint ${stint ? stint.stint : "–"}</small></dd></div>
+        <div><dt>Lap akhir</dt><dd>${fmtLap(last && last.v)}</dd></div>
+        <div><dt>Terbaik</dt><dd>${fmtLap(T.pbLap[drv])}</dd></div>
+        <div class="wide"><dt>Tren 3 lap</dt><dd>${trend}<small>Deskriptif dari data, bukan prediksi</small></dd></div>
+        <div class="wide"><dt>Degradasi ban</dt><dd>${degText}<small>${degSub}</small></dd></div>
+        <div class="wide"><dt>Pit stop</dt><dd>${stops.length ? stops.map(escapeHtml).join(" · ") : "Belum pit"}</dd></div>
+      </dl>`;
   }
 
-  // ---------------------------------------------------------------- weather + race control
-  function updateWeather(F) {
-    const w = F.weather || {};
-    const item = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-    $("weather").innerHTML = [
-      item("Lintasan", w.track_temp != null ? `${w.track_temp.toFixed(1)}°C` : "—"),
-      item("Udara", w.air_temp != null ? `${w.air_temp.toFixed(1)}°C` : "—"),
-      item("Kelembapan", w.humidity != null ? `${Math.round(w.humidity)}%` : "—"),
-      item("Angin", w.wind_speed != null ? `${w.wind_speed.toFixed(1)} m/s` : "—"),
-      item("Hujan", w.rain ? "Ya" : "Tidak"),
-    ].join("");
+  // ---------------------------------------------------------------- battle
+  function updateBattle(F, i) {
+    const neutral = ["SC", "VSC", "RED"].includes(F.track_status);
+    const rows = [];
+    F.cars.forEach((c, idx) => {
+      const a = F.cars[idx - 1];
+      if (!a || c.status !== "running" || a.status !== "running" || c.laps_down || a.laps_down) return;
+      if (c.gap_leader == null || a.gap_leader == null) return;
+      const int = c.gap_leader - a.gap_leader;
+      if (int < 0 || int >= BATTLE_GAP) return;
+      const tr = closingRate(c.drv, completed(c.drv, i));
+      const rate = tr && tr.ahead === a.drv ? tr.rate : null;
+      let k = "hold", t = "Stabil";
+      if (int < 1) { k = "attack"; t = "< 1 s"; }
+      else if (rate != null && rate > 0.05) { k = "close"; t = "Mendekat"; }
+      else if (rate != null && rate < -0.05) { k = "drop"; t = "Menjauh"; }
+      const ls = S.timing.last[c.drv], la = S.timing.last[a.drv];
+      const dv = ls && la && ls.spd != null && la.spd != null ? Math.round(ls.spd - la.spd) : null;
+      const ageDiff = c.tyre_age != null && a.tyre_age != null ? c.tyre_age - a.tyre_age : null;
+      rows.push(`<tr data-drv="${c.drv}" class="${c.drv === S.sel || a.drv === S.sel ? "is-sel" : ""}">
+        <td><span class="drv" style="--team:${teamColor(c.drv)}">${c.drv}</span> <span class="vs">›</span> <span class="drv" style="--team:${teamColor(a.drv)}">${a.drv}</span></td>
+        <td class="r">${int.toFixed(3)}</td>
+        <td><span class="tag" data-k="${k}">${t}</span></td>
+        <td class="r ${rate == null || Math.abs(rate) < 0.05 ? "" : rate > 0 ? "t-up" : "t-down"}">${rate == null ? "—" : (rate > 0 ? "▲" : rate < 0 ? "▼" : "") + Math.abs(rate).toFixed(2)}</td>
+        <td title="${c.drv}: ${TYRE_NAME[c.compound]} ${c.tyre_age ?? "?"} lap, ${a.drv}: ${TYRE_NAME[a.compound]} ${a.tyre_age ?? "?"} lap${ageDiff ? `, ban ${c.drv} ${Math.abs(ageDiff)} lap ${ageDiff < 0 ? "lebih baru" : "lebih tua"}` : ""}"><span class="tyres">${tyreDot(c.compound)}${c.tyre_age ?? ""} ${tyreDot(a.compound)}${a.tyre_age ?? ""}</span></td>
+        <td class="r">${dv == null ? "—" : (dv > 0 ? "+" : dv < 0 ? "−" : "") + Math.abs(dv)}</td></tr>`);
+    });
+    $("battle-note").textContent = neutral ? "Safety car: gap dinetralkan, battle dijeda" : `Interval di bawah ${fmtNum(BATTLE_GAP)} s · ${rows.length} pasangan`;
+    $("battle").tBodies[0].innerHTML = rows.length ? rows.join("")
+      : `<tr class="empty"><td colspan="6">Tidak ada mobil dalam ${fmtNum(BATTLE_GAP)} s dari mobil di depannya.</td></tr>`;
   }
+
+  // ---------------------------------------------------------------- pit stops
+  function updatePits(i) {
+    const stops = S.pitStops.filter((p) => p.tick <= i);
+    const key = `${stops.length}|${S.sel}`;
+    if (key === S.pitsKey) return;
+    S.pitsKey = key;
+    const stintAt = (drv, lap) => S.R.stints.find((s) => s.drv === drv && s.lap_start <= lap && s.lap_end >= lap);
+    const nextStint = (drv, lap) => S.R.stints.find((s) => s.drv === drv && s.lap_start > lap);
+    $("pits-note").textContent = stops.length
+      ? `${stops.length} stop${S.pit ? ` · median rugi ${fmtNum(S.pit.summary.median_pit_loss_s)} s` : ""}` : "";
+    $("pits").tBodies[0].innerHTML = stops.length ? [...stops].reverse().map((p) => {
+      const a = S.pit && S.pit.stops.find((s) => s.driver === p.drv && s.in_lap === p.lap);
+      const before = a ? a.compound_before[0] : (stintAt(p.drv, p.lap) || {}).compound;
+      const after = a ? a.compound_after[0] : (nextStint(p.drv, p.lap) || {}).compound;
+      const notes = [];
+      if (a && a.penalty_served_s) notes.push(`Penalti ${a.penalty_served_s} s`);
+      else if ((a && a.slow_stop) || (p.stop_s != null && p.stop_s > 5)) notes.push("Stop lambat");
+      return `<tr data-drv="${p.drv}" class="${p.drv === S.sel ? "is-sel" : ""}">
+        <td class="r">${p.lap ?? "–"}</td>
+        <td><span class="drv" style="--team:${teamColor(p.drv)}">${p.drv}</span></td>
+        <td><span class="tyres">${before ? tyreDot(before) : ""}→${after ? tyreDot(after) : "?"}</span></td>
+        <td class="r">${p.stop_s != null ? fmtNum(p.stop_s) + " s" : "—"}</td>
+        <td class="r">${p.lane_s != null ? fmtNum(p.lane_s) + " s" : "—"}</td>
+        <td class="r">${a ? fmtNum(a.pit_loss_s) + " s" : "—"}</td>
+        <td>${notes.length ? `<span class="warn">${notes.join(", ")}</span>` : ""}</td></tr>`;
+    }).join("") : `<tr class="empty"><td colspan="7">Belum ada pit stop sampai titik ini.</td></tr>`;
+  }
+
+  // ---------------------------------------------------------------- pit window (scenario)
+  function drawWindow(F) {
+    const svg = $("window"), box = svg.parentElement.getBoundingClientRect(), out = $("window-verdict");
+    if (!box.width || !box.height) return;
+    svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`); svg.innerHTML = "";
+    const me = F.cars.find((c) => c.drv === S.sel);
+    const loss = pitLoss();
+    if (!me) { out.textContent = ""; return; }
+    if (me.status === "out") { out.textContent = `${me.drv} sudah keluar dari balapan.`; return; }
+    if (me.status === "finished") { out.textContent = `${me.drv} sudah finis.`; return; }
+    if (me.laps_down) { out.textContent = `${me.drv} tertinggal ${me.laps_down} lap; skenario tidak dihitung.`; return; }
+    const myGap = me.pos === 1 ? 0 : me.gap_leader;
+    if (myGap == null) { out.textContent = "Gap belum tersedia."; return; }
+    const field = F.cars.filter((c) => c.drv !== me.drv && c.status === "running" && !c.laps_down && (c.pos === 1 || c.gap_leader != null))
+      .map((c) => ({ c, g: c.pos === 1 ? 0 : c.gap_leader }));
+    const rejoin = myGap + loss.v;
+    const aheadOf = field.filter((o) => o.g < rejoin).sort((a, b) => b.g - a.g);
+    const behind = field.filter((o) => o.g >= rejoin).sort((a, b) => a.g - b.g);
+    const newPos = aheadOf.length + 1;
+    const neutral = ["SC", "VSC"].includes(F.track_status);
+    let txt = `Kalau <strong>${me.drv}</strong> masuk pit sekarang (rugi ±${fmtNum(loss.v)} s, ${loss.src}): keluar sekitar <strong>P${newPos}</strong>`;
+    const parts = [];
+    if (aheadOf[0]) parts.push(`${fmtNum(rejoin - aheadOf[0].g)} s di belakang ${aheadOf[0].c.drv}`);
+    if (behind[0]) parts.push(`${fmtNum(behind[0].g - rejoin)} s di depan ${behind[0].c.drv}`);
+    txt += parts.length ? `, ${parts.join(" dan ")}.` : ".";
+    if (me.in_pit) txt = `<strong>${me.drv}</strong> sedang di pit lane.`;
+    if (neutral) txt += " Saat SC/VSC biaya pit sebenarnya lebih kecil; skenario ini memakai biaya pit kondisi hijau.";
+    out.innerHTML = txt;
+
+    // relative gap axis: cars ahead on the left, behind on the right
+    const W = box.width, H = box.height, m = { l: 12, r: 12, t: 6, b: 16 };
+    const lo = -25, hi = 40, x = (v) => m.l + ((v - lo) / (hi - lo)) * (W - m.l - m.r);
+    const axisY = H - m.b;
+    const g = svgEl("g", { class: "grid" }, svg);
+    for (let v = -20; v <= hi; v += 10) {
+      svgEl("line", { x1: x(v), x2: x(v), y1: m.t, y2: axisY }, g);
+      svgEl("text", { x: x(v), y: H - 3, "text-anchor": "middle" }, svg).textContent = v === 0 ? "0" : `${v > 0 ? "+" : "−"}${Math.abs(v)}`;
+    }
+    svgEl("text", { x: m.l, y: m.t + 9 }, svg).textContent = "← di depan";
+    svgEl("text", { x: W - m.r, y: m.t + 9, "text-anchor": "end" }, svg).textContent = "di belakang →";
+    const [zl, zh] = loss.range;
+    svgEl("rect", { class: "zone", x: x(zl), y: m.t, width: Math.max(2, x(zh) - x(zl)), height: axisY - m.t }, svg);
+    svgEl("line", { class: "zone-line", x1: x(loss.v), x2: x(loss.v), y1: m.t, y2: axisY }, svg);
+    svgEl("text", { class: "zone-label", x: x(loss.v) + 4, y: axisY - 4 }, svg).textContent = "keluar pit";
+
+    // cars on lanes so their codes do not overlap
+    const lanes = [], laneH = Math.max(14, Math.min(22, (axisY - m.t - 14) / 4));
+    let outside = 0;
+    for (const o of field.map((o) => ({ ...o, rel: o.g - myGap })).sort((a, b) => a.rel - b.rel)) {
+      if (o.rel < lo || o.rel > hi) { outside++; continue; }
+      const px = x(o.rel);
+      let lane = lanes.findIndex((lx) => px - lx > 30);
+      if (lane < 0) { lane = lanes.length < 4 ? lanes.length : lanes.indexOf(Math.min(...lanes)); }
+      lanes[lane] = px;
+      const py = m.t + 18 + lane * laneH;
+      svgEl("circle", { class: "car-dot", cx: px, cy: py, r: 4.5, style: `fill:${teamColor(o.c.drv)}` }, svg);
+      svgEl("text", { class: "car-code", x: px + 6, y: py + 3.5 }, svg).textContent = o.c.drv;
+    }
+    svgEl("circle", { class: "me", cx: x(0), cy: axisY - 6, r: 6 }, svg);
+    svgEl("text", { class: "me-code", x: x(0) + 9, y: axisY - 2 }, svg).textContent = me.drv;
+    $("window-note").textContent = `Skenario, bukan prediksi${outside ? ` · ${outside} mobil di luar rentang` : ""}`;
+  }
+
+  // ---------------------------------------------------------------- race control
   function updateRaceControl(i) {
     const msgs = (S.R.messages || []).filter((m) => m.t <= i && m.category !== "Drs" && !/BLUE FLAG/.test(m.message));
     if (msgs.length === S.rcShown) return;
@@ -464,8 +694,8 @@
       const tx = svgEl("text", { x: x(t) + 3, y: 9, style: "fill: var(--color-muted); font: 400 9px var(--font-body)" }, svg);
       tx.textContent = `L${lap}`;
     }
-    for (const r of (S.R.laps[S.sel] || []).filter((r) => r[6] && r[1] != null)) {
-      svgEl("circle", { cx: x(r[1]), cy: 7, r: 4, style: `fill: var(--color-accent); stroke: var(--color-paper); stroke-width: 1.5` }, svg);
+    for (const p of S.pitStops.filter((p) => p.drv === S.sel)) {
+      svgEl("circle", { cx: x(p.tick), cy: 7, r: 4, style: `fill: var(--color-accent); stroke: var(--color-paper); stroke-width: 1.5` }, svg);
     }
   }
 
@@ -474,37 +704,81 @@
     const svg = $("strategy"), box = svg.parentElement.getBoundingClientRect();
     if (!box.width || !box.height) return;
     const i = Math.floor(S.cur), total = S.R.meta.total_laps;
-    const m = { l: 42, r: 10, t: 4, b: 18 }, W = box.width, H = box.height;
+    const m = { l: 38, r: 8, t: 2, b: 16 }, W = box.width, H = box.height;
     const n = S.gridOrder.length, rh = (H - m.t - m.b) / n;
     const x = (lap) => m.l + (lap / total) * (W - m.l - m.r);
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.innerHTML = "";
+    svg.setAttribute("aria-label", "Stint ban tiap pembalap sampai lap saat ini, urut posisi start");
     const g = svgEl("g", { class: "grid" }, svg);
     for (let lap = 0; lap <= total; lap += 10) {
       svgEl("line", { x1: x(lap), x2: x(lap), y1: m.t, y2: H - m.b }, g);
-      svgEl("text", { x: x(lap), y: H - 4, "text-anchor": "middle" }, svg).textContent = lap;
+      svgEl("text", { x: x(lap), y: H - 3, "text-anchor": "middle" }, svg).textContent = lap;
     }
     S.gridOrder.forEach((drv, k) => {
       const y = m.t + k * rh, prog = progress(drv, i);
       const hitRect = svgEl("rect", { class: "row-hit", x: 0, y, width: W, height: rh }, svg);
       hitRect.addEventListener("click", () => select(drv));
-      const t = svgEl("text", { class: "row-label" + (drv === S.sel ? " is-sel" : ""), x: m.l - 6, y: y + rh * 0.68, "text-anchor": "end" }, svg);
+      const t = svgEl("text", { class: "row-label" + (drv === S.sel ? " is-sel" : ""), x: m.l - 5, y: y + rh * 0.7, "text-anchor": "end" }, svg);
       t.textContent = drv;
       t.addEventListener("click", () => select(drv));
       for (const s of S.R.stints.filter((s) => s.drv === drv)) {
         const a = s.lap_start - 1, b = Math.min(s.lap_end, prog);
         if (b <= a) continue;
         const bw = x(b) - x(a);
-        const rect = svgEl("rect", { class: "stint", x: x(a), y: y + rh * 0.18, width: Math.max(1, bw), height: rh * 0.64, rx: 2,
+        const rect = svgEl("rect", { class: "stint", x: x(a), y: y + rh * 0.16, width: Math.max(1, bw), height: rh * 0.68, rx: 2,
           style: `fill: var(${TYRE_VAR[s.compound] || TYRE_VAR["?"]})` }, svg);
         svgEl("title", {}, rect).textContent = `${drv} stint ${s.stint}: ${TYRE_NAME[s.compound]}, lap ${s.lap_start}–${s.lap_end}`;
-        if (bw > 18 && rh > 11) {
-          svgEl("text", { class: "stint-label", x: x(a) + 4, y: y + rh * 0.66 }, svg).textContent = s.compound;
-        }
+        if (bw > 16 && rh > 10) svgEl("text", { class: "stint-label", x: x(a) + 3, y: y + rh * 0.68 }, svg).textContent = s.compound;
       }
     });
     const lead = S.frames[i].cars[0];
     const px = x(progress(lead.drv, i));
     svgEl("line", { class: "playhead", x1: px, x2: px, y1: m.t, y2: H - m.b }, svg);
+  }
+
+  // ---------------------------------------------------------------- lap time distribution
+  function drawPace() {
+    const svg = $("pace"), box = svg.parentElement.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const i = Math.floor(S.cur), F = S.frames[i];
+    const m = { l: 38, r: 52, t: 2, b: 16 }, W = box.width, H = box.height;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.innerHTML = "";
+    svg.setAttribute("aria-label", "Sebaran waktu lap hijau tiap pembalap sampai lap saat ini");
+    const per = F.cars.map((c) => {
+      const done = completed(c.drv, i);
+      const t = (S.R.laps[c.drv] || []).filter((r) => r[L.LAP] <= done && r[L.LAP] > 1 && r[L.GREEN] && !r[L.PIN] && !r[L.POUT] && r[L.TIME] != null).map((r) => r[L.TIME]);
+      return { drv: c.drv, t, med: median(t) };
+    });
+    const all = per.flatMap((p) => p.t);
+    if (!all.length) {
+      svgEl("text", { x: W / 2, y: H / 2, "text-anchor": "middle" }, svg).textContent = "Belum ada lap hijau tanpa pit.";
+      return;
+    }
+    const lo = Math.floor(Math.min(...all) * 2) / 2, hi = lo + PACE_SPAN;
+    const x = (v) => m.l + ((Math.min(v, hi) - lo) / (hi - lo)) * (W - m.l - m.r);
+    const rh = (H - m.t - m.b) / per.length;
+    const g = svgEl("g", { class: "grid" }, svg);
+    for (let v = Math.ceil(lo); v <= hi; v += 1) {
+      svgEl("line", { x1: x(v), x2: x(v), y1: m.t, y2: H - m.b }, g);
+      svgEl("text", { x: x(v), y: H - 3, "text-anchor": "middle" }, svg).textContent = fmtLap(v).replace(/\.000$/, "");
+    }
+    per.forEach((p, k) => {
+      const y = m.t + k * rh + rh / 2, isSel = p.drv === S.sel;
+      const hit = svgEl("rect", { class: "row-hit", x: 0, y: y - rh / 2, width: W, height: rh }, svg);
+      hit.addEventListener("click", () => select(p.drv));
+      svgEl("title", {}, hit).textContent = p.t.length
+        ? `${p.drv}: ${p.t.length} lap hijau, median ${fmtLap(p.med)}, terbaik ${fmtLap(Math.min(...p.t))}` : `${p.drv}: belum ada lap hijau tanpa pit`;
+      const lab = svgEl("text", { class: "row-label" + (isSel ? " is-sel" : ""), x: m.l - 5, y: y + 4, "text-anchor": "end" }, svg);
+      lab.textContent = p.drv;
+      for (const v of p.t) {
+        const dot = svgEl("circle", { class: "lap-dot" + (isSel ? " is-sel" : ""), cx: x(v), cy: y, r: isSel ? 2.6 : 2 }, svg);
+        if (isSel) dot.style.setProperty("--team", teamColor(p.drv));
+      }
+      if (p.med != null) {
+        svgEl("line", { class: "median" + (isSel ? " is-sel" : ""), x1: x(p.med), x2: x(p.med), y1: y - rh * 0.35, y2: y + rh * 0.35 }, svg);
+        svgEl("text", { x: W - 4, y: y + 4, "text-anchor": "end", style: isSel ? "fill: var(--color-accent)" : "" }, svg).textContent = fmtLap(p.med);
+      }
+    });
   }
 
   // ---------------------------------------------------------------- race trace
@@ -513,29 +787,28 @@
     const svg = $("trace"), box = svg.parentElement.getBoundingClientRect();
     if (!box.width || !box.height) return;
     const i = Math.floor(S.cur), total = S.R.meta.total_laps;
-    const m = { l: 38, r: 12, t: 8, b: 20 }, W = box.width, H = box.height;
+    const m = { l: 32, r: 10, t: 6, b: 16 }, W = box.width, H = box.height;
     const x = (lap) => m.l + ((lap - 1) / (total - 1)) * (W - m.l - m.r);
     const y = (gap) => m.t + (Math.min(gap, TRACE_MAX_GAP) / TRACE_MAX_GAP) * (H - m.t - m.b);
     traceGeom = { x, m, W, H, total };
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.innerHTML = "";
 
-    // safety-car periods as bands (in leader laps)
     for (const r of S.scRanges) {
       const a = S.frames[r.a].lap, b = S.frames[Math.min(r.b, i)].lap;
       if (r.a > i) continue;
       svgEl("rect", { class: "sc-band", x: x(Math.max(1, a)), y: m.t, width: Math.max(2, x(b) - x(Math.max(1, a))), height: H - m.t - m.b }, svg);
     }
     const g = svgEl("g", { class: "grid" }, svg);
-    for (let v = 0; v <= TRACE_MAX_GAP; v += 15) {
+    for (let v = 0; v <= TRACE_MAX_GAP; v += 20) {
       svgEl("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v) }, g);
-      svgEl("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = v === 0 ? "0" : `+${v}`;
+      svgEl("text", { x: m.l - 5, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = v === 0 ? "0" : `+${v}`;
     }
     for (let lap = 10; lap <= total; lap += 10) {
-      svgEl("text", { x: x(lap), y: H - 4, "text-anchor": "middle" }, svg).textContent = `L${lap}`;
+      svgEl("text", { x: x(lap), y: H - 3, "text-anchor": "middle" }, svg).textContent = `L${lap}`;
     }
     const pathFor = (drv) => {
       const done = completed(drv, i);
-      const pts = (S.R.laps[drv] || []).filter((r) => r[0] <= done && r[3] != null).map((r) => `${x(r[0]).toFixed(1)},${y(r[3]).toFixed(1)}`);
+      const pts = (S.R.laps[drv] || []).filter((r) => r[L.LAP] <= done && r[L.GAP] != null).map((r) => `${x(r[L.LAP]).toFixed(1)},${y(r[L.GAP]).toFixed(1)}`);
       return pts.length > 1 ? "M" + pts.join("L") : null;
     };
     for (const drv of S.R.meta.drivers) {
@@ -551,16 +824,16 @@
       const sel = svgEl("path", { class: "trace-line is-sel", d: sd }, svg);
       sel.style.setProperty("--team", teamColor(S.sel));
       const done = completed(S.sel, i);
-      for (const r of (S.R.laps[S.sel] || []).filter((r) => r[6] && r[0] <= done && r[3] != null)) {
-        const c = svgEl("circle", { class: "pit-mark", cx: x(r[0]), cy: y(r[3]), r: 4.5 }, svg);
+      for (const r of (S.R.laps[S.sel] || []).filter((r) => r[L.PIN] && r[L.LAP] <= done && r[L.GAP] != null)) {
+        const c = svgEl("circle", { class: "pit-mark", cx: x(r[L.LAP]), cy: y(r[L.GAP]), r: 4 }, svg);
         c.style.setProperty("--team", teamColor(S.sel));
       }
-      const lastRow = (S.R.laps[S.sel] || []).filter((r) => r[0] <= done && r[3] != null).pop();
+      const lastRow = (S.R.laps[S.sel] || []).filter((r) => r[L.LAP] <= done && r[L.GAP] != null).pop();
       if (lastRow) {
-        svgEl("text", { x: Math.min(x(lastRow[0]) + 6, W - m.r - 24), y: Math.max(m.t + 12, y(lastRow[3]) - 6), style: "fill: var(--color-ink); font: 800 12px var(--font-display)" }, svg).textContent = S.sel;
+        svgEl("text", { x: Math.min(x(lastRow[L.LAP]) + 6, W - m.r - 24), y: Math.max(m.t + 12, y(lastRow[L.GAP]) - 6), style: "fill: var(--color-ink); font: 800 12px var(--font-display)" }, svg).textContent = S.sel;
       }
     }
-    $("trace-note").textContent = `Gap ke leader per lap, ${S.sel} disorot, maks +${TRACE_MAX_GAP} s`;
+    $("trace-note").textContent = `${S.sel} disorot, maks +${TRACE_MAX_GAP} s`;
   }
   function setupTraceHover() {
     const svg = $("trace"), tip = $("trace-tip");
@@ -571,12 +844,12 @@
       const { x, m, W, H, total } = traceGeom;
       const lap = Math.round(1 + ((mx - m.l) / (W - m.l - m.r)) * (total - 1));
       const row = S.lapIdx[S.sel] && S.lapIdx[S.sel].get(lap);
-      const visible = row && row[0] <= completed(S.sel, Math.floor(S.cur));
+      const visible = row && row[L.LAP] <= completed(S.sel, Math.floor(S.cur));
       if (lap < 1 || lap > total || !visible) { tip.classList.remove("on"); if (cross) cross.remove(); cross = null; return; }
       if (cross) cross.remove();
       cross = svgEl("line", { class: "crosshair", x1: x(lap), x2: x(lap), y1: m.t, y2: H - m.b }, svg);
-      tip.textContent = `Lap ${lap}: ${S.sel} P${row[2] ?? "–"}, gap ${row[3] != null ? fmtGap(row[3]) + " s" : "—"}, ${TYRE_NAME[row[5]]}${row[6] ? ", masuk pit" : ""}`;
-      tip.style.left = `${Math.min(x(lap) + 10, W - 220)}px`; tip.style.top = `${m.t + 4}px`; tip.classList.add("on");
+      tip.textContent = `Lap ${lap}: ${S.sel} P${row[L.POS] ?? "–"}, gap ${row[L.GAP] != null ? fmtGap(row[L.GAP]) + " s" : "—"}, ${TYRE_NAME[row[L.CMP]]}${row[L.PIN] ? ", masuk pit" : ""}`;
+      tip.style.left = `${Math.max(4, Math.min(x(lap) + 10, W - 230))}px`; tip.style.top = `${m.t + 4}px`; tip.classList.add("on");
     });
     svg.addEventListener("mouseleave", () => { tip.classList.remove("on"); if (cross) cross.remove(); cross = null; });
   }

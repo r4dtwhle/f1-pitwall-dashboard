@@ -92,8 +92,24 @@ Dashboard harus dibuka lewat server lokal (browser memblokir pembacaan JSON kala
 .venv\Scripts\python -m http.server 8765
 ```
 
-Lalu buka **http://localhost:8765/dashboard/** di Chrome atau Edge. Tampilan penuh butuh layar minimal 1200 px;
-di layar lebih kecil panel tersusun ke bawah.
+Lalu buka **http://localhost:8765/dashboard/** di Chrome atau Edge. Tampilan satu layar penuh butuh lebar minimal
+1360 px (dirancang untuk 1440×900 dan 1920×1080); di layar lebih kecil panel tersusun ke bawah.
+
+Panel:
+
+| Panel | Isi |
+|---|---|
+| Track map | Semua mobil bergerak di sirkuit; klik mobil untuk mengikutinya |
+| Timing tower | Posisi, ±grid, ban + umur, jumlah pit, sektor S1–S3, lap terakhir, lap terbaik, gap ke leader, interval ke depan, tren interval 3 lap, speed trap. Ungu = tercepat keseluruhan, hijau = terbaik pribadi, redup = sektor dari lap sebelumnya |
+| Pembalap dipilih | Ringkasan pembalap yang diikuti: posisi, gap, ban, lap terakhir/terbaik, tren, degradasi ban stint ini, pit stop |
+| Battle | Pasangan dengan interval di bawah 2,5 s: status (< 1 s, mendekat, stabil, menjauh), tren s/lap, ban kedua mobil, selisih speed trap |
+| Race trace | Gap ke leader per lap, periode Safety Car diarsir |
+| Pit window | Skenario: kalau pembalap dipilih masuk pit sekarang, di posisi berapa ia keluar (pakai biaya pit stop terukur ±22,3 s). Bukan prediksi |
+| Pit stops | Semua pit stop sampai titik replay: ban sebelum → sesudah, waktu diam, waktu pit lane, waktu yang hilang, penalti/stop lambat |
+| Race control | Pesan resmi race control (tanpa DRS dan blue flag) |
+| Strategi & pace | Tab **Stint ban** (strategi semua pembalap) dan **Distribusi lap** (sebaran waktu lap hijau tanpa pit, dengan median) |
+
+Semua angka hanya memakai data sampai detik replay saat itu, jadi tidak ada yang "bocor" dari masa depan.
 
 Kontrol:
 
@@ -101,15 +117,14 @@ Kontrol:
 - Kecepatan **1×, 5×, 10×, 30×, 60×** (10× = satu lap ±8 detik)
 - Slider waktu untuk lompat ke titik mana pun; strip di atasnya menandai periode Safety Car, tiap 10 lap, dan pit stop pembalap terpilih
 - **Panah kiri/kanan** untuk pindah satu lap
-- Klik baris klasemen, mobil di peta, garis race trace, atau baris strategi ban untuk mengikuti pembalap lain
-- Toggle **Ke leader / Ke depan** untuk kolom gap di klasemen
+- Klik baris timing tower, mobil di peta, garis race trace, baris battle/pit stop, atau baris strategi untuk mengikuti pembalap lain
 - Posisi replay tersimpan di URL, misalnya `http://localhost:8765/dashboard/#drv=VER&t=1265` (bisa dipakai saat demo untuk langsung ke momen tertentu)
 
 ## Format data `replay.json`
 
 ```jsonc
 {
-  "meta": { "race", "total_laps", "tick_seconds", "drivers", "teams", "grid", "fastest_lap", "label" },
+  "meta": { "race", "total_laps", "tick_seconds", "drivers", "teams", "grid", "fastest_lap", "etl_engine", "label" },
   "track_outline": [{ "x", "y" }],              // dari lap tercepat, untuk menggambar sirkuit
   "frames": [{                                  // satu per 2 detik, semua mobil pada jam yang sama
     "t", "clock_s", "lap", "track_status",
@@ -117,8 +132,10 @@ Kontrol:
     "weather": { "track_temp", "air_temp", "humidity", "wind_speed", "rain" }
   }],
   "messages": [{ "t", "lap", "category", "message" }],   // race control
-  "laps": { "<DRV>": [[lap, end_tick, pos, gap_to_leader, lap_time, compound, pit_in, pit_out]] },
-  "stints": [{ "drv", "stint", "compound", "lap_start", "lap_end", "tyre_age_start" }]
+  "laps": { "<DRV>": [[lap, end_tick, pos, gap_to_leader, lap_time, compound, pit_in, pit_out,
+                       sector1, sector2, sector3, speed_trap, green_lap]] },
+  "stints": [{ "drv", "stint", "compound", "lap_start", "lap_end", "tyre_age_start" }],
+  "pit_stops": [{ "drv", "lap", "tick", "lane_s", "stop_s" }]
 }
 ```
 
