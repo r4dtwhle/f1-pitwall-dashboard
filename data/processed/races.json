@@ -1,0 +1,246 @@
+{
+ "year": 2024,
+ "default": "2024_mexico_city_r",
+ "races": [
+  {
+   "round": 1,
+   "slug": "2024_sakhir_r",
+   "name": "Bahrain Grand Prix",
+   "location": "Sakhir",
+   "country": "Bahrain",
+   "date": "2024-03-02",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 2,
+   "slug": "2024_jeddah_r",
+   "name": "Saudi Arabian Grand Prix",
+   "location": "Jeddah",
+   "country": "Saudi Arabia",
+   "date": "2024-03-09",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 3,
+   "slug": "2024_melbourne_r",
+   "name": "Australian Grand Prix",
+   "location": "Melbourne",
+   "country": "Australia",
+   "date": "2024-03-24",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 4,
+   "slug": "2024_suzuka_r",
+   "name": "Japanese Grand Prix",
+   "location": "Suzuka",
+   "country": "Japan",
+   "date": "2024-04-07",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 5,
+   "slug": "2024_shanghai_r",
+   "name": "Chinese Grand Prix",
+   "location": "Shanghai",
+   "country": "China",
+   "date": "2024-04-21",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 6,
+   "slug": "2024_miami_r",
+   "name": "Miami Grand Prix",
+   "location": "Miami",
+   "country": "United States",
+   "date": "2024-05-05",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 7,
+   "slug": "2024_imola_r",
+   "name": "Emilia Romagna Grand Prix",
+   "location": "Imola",
+   "country": "Italy",
+   "date": "2024-05-19",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 8,
+   "slug": "2024_monaco_r",
+   "name": "Monaco Grand Prix",
+   "location": "Monaco",
+   "country": "Monaco",
+   "date": "2024-05-26",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 9,
+   "slug": "2024_montreal_r",
+   "name": "Canadian Grand Prix",
+   "location": "Montréal",
+   "country": "Canada",
+   "date": "2024-06-09",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 10,
+   "slug": "2024_barcelona_r",
+   "name": "Spanish Grand Prix",
+   "location": "Barcelona",
+   "country": "Spain",
+   "date": "2024-06-23",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 11,
+   "slug": "2024_spielberg_r",
+   "name": "Austrian Grand Prix",
+   "location": "Spielberg",
+   "country": "Austria",
+   "date": "2024-06-30",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 12,
+   "slug": "2024_silverstone_r",
+   "name": "British Grand Prix",
+   "location": "Silverstone",
+   "country": "United Kingdom",
+   "date": "2024-07-07",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 13,
+   "slug": "2024_budapest_r",
+   "name": "Hungarian Grand Prix",
+   "location": "Budapest",
+   "country": "Hungary",
+   "date": "2024-07-21",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 14,
+   "slug": "2024_spa_francorchamps_r",
+   "name": "Belgian Grand Prix",
+   "location": "Spa-Francorchamps",
+   "country": "Belgium",
+   "date": "2024-07-28",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 15,
+   "slug": "2024_zandvoort_r",
+   "name": "Dutch Grand Prix",
+   "location": "Zandvoort",
+   "country": "Netherlands",
+   "date": "2024-08-25",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 16,
+   "slug": "2024_monza_r",
+   "name": "Italian Grand Prix",
+   "location": "Monza",
+   "country": "Italy",
+   "date": "2024-09-01",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 17,
+   "slug": "2024_baku_r",
+   "name": "Azerbaijan Grand Prix",
+   "location": "Baku",
+   "country": "Azerbaijan",
+   "date": "2024-09-15",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 18,
+   "slug": "2024_marina_bay_r",
+   "name": "Singapore Grand Prix",
+   "location": "Marina Bay",
+   "country": "Singapore",
+   "date": "2024-09-22",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 19,
+   "slug": "2024_austin_r",
+   "name": "United States Grand Prix",
+   "location": "Austin",
+   "country": "United States",
+   "date": "2024-10-20",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 20,
+   "slug": "2024_mexico_city_r",
+   "name": "Mexico City Grand Prix",
+   "location": "Mexico City",
+   "country": "Mexico",
+   "date": "2024-10-27",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 21,
+   "slug": "2024_sao_paulo_r",
+   "name": "São Paulo Grand Prix",
+   "location": "São Paulo",
+   "country": "Brazil",
+   "date": "2024-11-03",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 22,
+   "slug": "2024_las_vegas_r",
+   "name": "Las Vegas Grand Prix",
+   "location": "Las Vegas",
+   "country": "United States",
+   "date": "2024-11-24",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 23,
+   "slug": "2024_lusail_r",
+   "name": "Qatar Grand Prix",
+   "location": "Lusail",
+   "country": "Qatar",
+   "date": "2024-12-01",
+   "ready": true,
+   "analytics": true
+  },
+  {
+   "round": 24,
+   "slug": "2024_yas_island_r",
+   "name": "Abu Dhabi Grand Prix",
+   "location": "Yas Island",
+   "country": "United Arab Emirates",
+   "date": "2024-12-08",
+   "ready": true,
+   "analytics": true
+  }
+ ]
+}

@@ -1,0 +1,429 @@
+{
+ "model": "Spark MLlib GBTClassifier (40 pohon, kedalaman 4)",
+ "target": "mobil masuk pit dalam 3 lap berikutnya",
+ "validation": "4-fold cross-validation dikelompokkan per race (race uji tidak pernah dilihat model)",
+ "baseline": "peluang pit menurut jenis ban dan umur ban (per 3 lap) dari race latih, seperti tabel panjang stint",
+ "horizon": 3,
+ "season": 2024,
+ "races": 24,
+ "rows": 25324,
+ "positive_rate": 0.0881,
+ "overall": {
+  "model": {
+   "auc": 0.789,
+   "ap": 0.235,
+   "brier": 0.0777
+  },
+  "baseline": {
+   "auc": 0.665,
+   "ap": 0.137,
+   "brier": 0.0906
+  }
+ },
+ "caught": {
+  "model": 0.207,
+  "baseline": 0.009,
+  "stops": 750
+ },
+ "precision_at_50": 0.29,
+ "thresholds": [
+  {
+   "threshold": 0.3,
+   "flagged_laps": 2122,
+   "precision": 0.302,
+   "stops_caught": 0.444
+  },
+  {
+   "threshold": 0.5,
+   "flagged_laps": 929,
+   "precision": 0.29,
+   "stops_caught": 0.207
+  },
+  {
+   "threshold": 0.7,
+   "flagged_laps": 246,
+   "precision": 0.138,
+   "stops_caught": 0.031
+  }
+ ],
+ "calibration": [
+  {
+   "lo": 0.0,
+   "hi": 0.1,
+   "n": 17907,
+   "predicted": 0.05,
+   "observed": 0.039
+  },
+  {
+   "lo": 0.1,
+   "hi": 0.2,
+   "n": 4026,
+   "predicted": 0.138,
+   "observed": 0.135
+  },
+  {
+   "lo": 0.2,
+   "hi": 0.3,
+   "n": 1269,
+   "predicted": 0.243,
+   "observed": 0.278
+  },
+  {
+   "lo": 0.3,
+   "hi": 0.4,
+   "n": 684,
+   "predicted": 0.347,
+   "observed": 0.308
+  },
+  {
+   "lo": 0.4,
+   "hi": 0.5,
+   "n": 509,
+   "predicted": 0.447,
+   "observed": 0.314
+  },
+  {
+   "lo": 0.5,
+   "hi": 0.6,
+   "n": 387,
+   "predicted": 0.548,
+   "observed": 0.39
+  },
+  {
+   "lo": 0.6,
+   "hi": 0.7,
+   "n": 296,
+   "predicted": 0.652,
+   "observed": 0.284
+  },
+  {
+   "lo": 0.7,
+   "hi": 0.8,
+   "n": 224,
+   "predicted": 0.734,
+   "observed": 0.129
+  },
+  {
+   "lo": 0.8,
+   "hi": 0.9,
+   "n": 22,
+   "predicted": 0.83,
+   "observed": 0.227
+  }
+ ],
+ "per_race": [
+  {
+   "round": 1,
+   "slug": "2024_sakhir_r",
+   "name": "Bahrain Grand Prix",
+   "n": 1066,
+   "stops": 42,
+   "model": 0.924,
+   "baseline": 0.778
+  },
+  {
+   "round": 2,
+   "slug": "2024_jeddah_r",
+   "name": "Saudi Arabian Grand Prix",
+   "n": 863,
+   "stops": 19,
+   "model": 0.676,
+   "baseline": 0.591
+  },
+  {
+   "round": 3,
+   "slug": "2024_melbourne_r",
+   "name": "Australian Grand Prix",
+   "n": 943,
+   "stops": 36,
+   "model": 0.86,
+   "baseline": 0.711
+  },
+  {
+   "round": 4,
+   "slug": "2024_suzuka_r",
+   "name": "Japanese Grand Prix",
+   "n": 834,
+   "stops": 36,
+   "model": 0.838,
+   "baseline": 0.716
+  },
+  {
+   "round": 5,
+   "slug": "2024_shanghai_r",
+   "name": "Chinese Grand Prix",
+   "n": 973,
+   "stops": 40,
+   "model": 0.825,
+   "baseline": 0.698
+  },
+  {
+   "round": 6,
+   "slug": "2024_miami_r",
+   "name": "Miami Grand Prix",
+   "n": 1063,
+   "stops": 28,
+   "model": 0.807,
+   "baseline": 0.646
+  },
+  {
+   "round": 7,
+   "slug": "2024_imola_r",
+   "name": "Emilia Romagna Grand Prix",
+   "n": 1192,
+   "stops": 26,
+   "model": 0.802,
+   "baseline": 0.727
+  },
+  {
+   "round": 8,
+   "slug": "2024_monaco_r",
+   "name": "Monaco Grand Prix",
+   "n": 1194,
+   "stops": 7,
+   "model": 0.63,
+   "baseline": 0.516
+  },
+  {
+   "round": 9,
+   "slug": "2024_montreal_r",
+   "name": "Canadian Grand Prix",
+   "n": 1210,
+   "stops": 42,
+   "model": 0.711,
+   "baseline": 0.595
+  },
+  {
+   "round": 10,
+   "slug": "2024_barcelona_r",
+   "name": "Spanish Grand Prix",
+   "n": 1248,
+   "stops": 42,
+   "model": 0.902,
+   "baseline": 0.829
+  },
+  {
+   "round": 11,
+   "slug": "2024_spielberg_r",
+   "name": "Austrian Grand Prix",
+   "n": 1341,
+   "stops": 43,
+   "model": 0.846,
+   "baseline": 0.679
+  },
+  {
+   "round": 12,
+   "slug": "2024_silverstone_r",
+   "name": "British Grand Prix",
+   "n": 897,
+   "stops": 45,
+   "model": 0.635,
+   "baseline": 0.492
+  },
+  {
+   "round": 13,
+   "slug": "2024_budapest_r",
+   "name": "Hungarian Grand Prix",
+   "n": 1296,
+   "stops": 40,
+   "model": 0.829,
+   "baseline": 0.763
+  },
+  {
+   "round": 14,
+   "slug": "2024_spa_francorchamps_r",
+   "name": "Belgian Grand Prix",
+   "n": 788,
+   "stops": 34,
+   "model": 0.845,
+   "baseline": 0.821
+  },
+  {
+   "round": 15,
+   "slug": "2024_zandvoort_r",
+   "name": "Dutch Grand Prix",
+   "n": 1380,
+   "stops": 26,
+   "model": 0.883,
+   "baseline": 0.783
+  },
+  {
+   "round": 16,
+   "slug": "2024_monza_r",
+   "name": "Italian Grand Prix",
+   "n": 959,
+   "stops": 30,
+   "model": 0.894,
+   "baseline": 0.775
+  },
+  {
+   "round": 17,
+   "slug": "2024_baku_r",
+   "name": "Azerbaijan Grand Prix",
+   "n": 933,
+   "stops": 21,
+   "model": 0.828,
+   "baseline": 0.761
+  },
+  {
+   "round": 18,
+   "slug": "2024_marina_bay_r",
+   "name": "Singapore Grand Prix",
+   "n": 1136,
+   "stops": 23,
+   "model": 0.881,
+   "baseline": 0.855
+  },
+  {
+   "round": 19,
+   "slug": "2024_austin_r",
+   "name": "United States Grand Prix",
+   "n": 1016,
+   "stops": 23,
+   "model": 0.873,
+   "baseline": 0.758
+  },
+  {
+   "round": 20,
+   "slug": "2024_mexico_city_r",
+   "name": "Mexico City Grand Prix",
+   "n": 1175,
+   "stops": 21,
+   "model": 0.869,
+   "baseline": 0.789
+  },
+  {
+   "round": 21,
+   "slug": "2024_sao_paulo_r",
+   "name": "S\u00e3o Paulo Grand Prix",
+   "n": 1083,
+   "stops": 33,
+   "model": 0.532,
+   "baseline": 0.371
+  },
+  {
+   "round": 22,
+   "slug": "2024_las_vegas_r",
+   "name": "Las Vegas Grand Prix",
+   "n": 881,
+   "stops": 38,
+   "model": 0.898,
+   "baseline": 0.868
+  },
+  {
+   "round": 23,
+   "slug": "2024_lusail_r",
+   "name": "Qatar Grand Prix",
+   "n": 864,
+   "stops": 29,
+   "model": 0.691,
+   "baseline": 0.554
+  },
+  {
+   "round": 24,
+   "slug": "2024_yas_island_r",
+   "name": "Abu Dhabi Grand Prix",
+   "n": 989,
+   "stops": 26,
+   "model": 0.811,
+   "baseline": 0.774
+  }
+ ],
+ "importance": [
+  {
+   "feature": "laps_left",
+   "label": "Sisa lap",
+   "value": 0.1418
+  },
+  {
+   "feature": "lap_frac",
+   "label": "Progres race",
+   "value": 0.1275
+  },
+  {
+   "feature": "compound",
+   "label": "Jenis ban",
+   "value": 0.1264
+  },
+  {
+   "feature": "pitted_last2",
+   "label": "Mobil lain pit 2 lap terakhir",
+   "value": 0.1041
+  },
+  {
+   "feature": "stint_lap",
+   "label": "Lap ke- dalam stint",
+   "value": 0.0953
+  },
+  {
+   "feature": "tyre_age",
+   "label": "Umur ban",
+   "value": 0.0822
+  },
+  {
+   "feature": "laps_since_neutral",
+   "label": "Lap sejak SC/VSC",
+   "value": 0.0648
+  },
+  {
+   "feature": "trend_pct",
+   "label": "Tren pace 5 lap",
+   "value": 0.0435
+  },
+  {
+   "feature": "free_stop",
+   "label": "Jarak belakang \u2212 rugi pit",
+   "value": 0.0422
+  },
+  {
+   "feature": "dry_used",
+   "label": "Jenis ban kering terpakai",
+   "value": 0.0357
+  },
+  {
+   "feature": "gap_behind",
+   "label": "Jarak ke mobil belakang",
+   "value": 0.0327
+  },
+  {
+   "feature": "position",
+   "label": "Posisi",
+   "value": 0.0296
+  },
+  {
+   "feature": "stint",
+   "label": "Stint ke-",
+   "value": 0.0234
+  },
+  {
+   "feature": "gap_ahead",
+   "label": "Jarak ke mobil depan",
+   "value": 0.0193
+  },
+  {
+   "feature": "last_pct",
+   "label": "Lap terakhir vs pace",
+   "value": 0.0133
+  },
+  {
+   "feature": "rain",
+   "label": "Hujan",
+   "value": 0.0097
+  },
+  {
+   "feature": "is_wet",
+   "label": "Ban basah",
+   "value": 0.0072
+  },
+  {
+   "feature": "neutral_now",
+   "label": "SC/VSC sekarang",
+   "value": 0.0014
+  },
+  {
+   "feature": "ahead_pitted",
+   "label": "Mobil depan baru pit",
+   "value": 0.0
+  }
+ ]
+}
