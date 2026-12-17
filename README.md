@@ -6,7 +6,8 @@ balapan diputar ulang seolah datanya mengalir: mobil bergerak di peta sirkuit, d
 strategi ban, race trace, cuaca, serta race control ikut ter-update. Race utama untuk demo: Mexico City GP 2024.
 
 > **Replay data historis — simulasi stream, bukan live.** Semua data berasal dari balapan yang sudah selesai dan
-> diputar ulang. Pendekatan project ini deskriptif/diagnostik, tanpa model prediksi.
+> diputar ulang. Inti project ini deskriptif/diagnostik. Sebagai tahap lanjutan ada dua model prediksi (lap time
+> berikutnya dan peluang pit stop) yang selalu dibandingkan dengan baseline sederhana; lihat bagian Prediksi.
 
 ![Dashboard saat VER menjalani penalti 20 detik di pit stop lap 26](docs/screenshots/03_ver_penalti_pit.png)
 
