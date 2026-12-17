@@ -148,6 +148,31 @@ Kontrol:
 - Race dan posisi replay tersimpan di URL, misalnya `http://localhost:8765/dashboard/?race=2024_monaco_r#drv=LEC&t=600`.
   Tanpa `?race=` dashboard membuka Mexico City, misalnya `http://localhost:8765/dashboard/#drv=VER&t=1265` (bisa dipakai saat demo untuk langsung ke momen tertentu)
 
+## Dashboard online (GitHub Pages)
+
+Dashboard juga bisa dibuka tanpa instalasi di **https://r4dtwhle.github.io/f1-pitwall-dashboard/**.
+
+- Website ini hanya menyajikan hasil pipeline yang sudah jadi (serving layer).
+- Proses beratnya tetap di laptop (processing layer): tarik data, ETL Spark, analitik dan training model.
+- `publish/build_site.py` menyalin dashboard dan JSON yang dibaca browser ke folder `site/`, ±225 MB untuk 24
+  race. Yang tidak ikut: data mentah, Parquet, cache API, CSV dan grafik PNG.
+- Folder `site/` tidak masuk branch `main`. Isinya di-push ke branch `gh-pages`, yang selalu berisi satu commit
+  saja supaya repo tidak membengkak.
+
+Memperbarui website setelah data atau model berubah:
+
+```powershell
+.venv\Scripts\python publish\build_site.py
+cd site
+git add -A
+git commit -m "Update dashboard data"
+git push --force https://github.com/r4dtwhle/f1-pitwall-dashboard.git gh-pages
+```
+
+Hanya sekali di awal: di GitHub buka repo → **Settings → Pages** → *Build and deployment*. Di sana pilih
+*Deploy from a branch*, branch `gh-pages`, folder `/ (root)`, lalu **Save**. Untuk akun gratis, GitHub Pages
+butuh repo yang public.
+
 ## Prediksi Tahap 1: lap time berikutnya
 
 Pertanyaan yang dijawab: di akhir tiap lap, berapa lap time mobil ini di lap berikutnya?
