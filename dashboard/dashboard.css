@@ -354,7 +354,16 @@ button { cursor: pointer; }
 
 /* ---- prediction row in the focus panel (Stage 1 model) ------------------------------ */
 .facts .predict dd { color: var(--color-accent); }
-.model-link { margin-left: var(--space-3xs); color: var(--color-ink-2); font-size: var(--text-xs); text-underline-offset: 2px; }
-.model-link:hover { color: var(--color-ink); }
+.facts .dt-action { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2xs); }
+.model-link {
+  display: inline-flex; align-items: center; gap: var(--space-3xs); white-space: nowrap; vertical-align: middle;
+  min-height: 22px; padding: 0 var(--space-xs); border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-rule-2); background: var(--color-paper-2);
+  color: var(--color-ink); font: 500 var(--text-xs)/1 var(--font-body); text-decoration: none;
+  transition: border-color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+}
+.model-link svg { color: var(--color-accent); flex: none; }
+.model-link:hover { border-color: var(--color-accent); background: var(--color-paper-3); }
+.model-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .window-verdict .model-line { display: block; margin-top: var(--space-3xs); color: var(--color-ink-2); }
 .chart .likely-ring { fill: none; stroke: var(--color-accent); stroke-width: 1.5; }

@@ -581,6 +581,12 @@
       </dl>`;
   }
 
+  // button to the model page; opens a new tab so the replay keeps its place
+  const modelLink = (href, what) =>
+    `<a class="model-link" href="${href}" target="_blank" rel="noopener" title="Buka halaman evaluasi model ${what} di tab baru: akurasi, pembanding baseline dan cara kerjanya">` +
+    `<svg aria-hidden="true" viewBox="0 0 12 12" width="11" height="11"><path d="M4.5 2.5h5v5M9.5 2.5 3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>` +
+    `Lihat model</a>`;
+
   // ---------------------------------------------------------------- prediction (Stage 1 model)
   // a prediction for lap L+1 is made from data up to the end of lap L, so it is shown once lap L is done
   function predictionRow(drv, done) {
@@ -588,7 +594,7 @@
     const F = S.pred.fields, rows = S.pred.cars[drv];
     const at = (lap) => rows.find((r) => r[F.indexOf("lap")] === lap);
     const now = at(done), prev = at(done - 1);
-    const label = `<dt>Prediksi model <a class="model-link" href="./model.html?race=${encodeURIComponent(S.slug)}&drv=${drv}">cara kerja</a></dt>`;
+    const label = `<dt class="dt-action"><span>Prediksi model</span>${modelLink(`./model.html?stage=1&race=${encodeURIComponent(S.slug)}&drv=${drv}`, "lap time")}</dt>`;
     let main, sub;
     if (now && !now[F.indexOf("neutral")]) {
       const p1 = now[F.indexOf("p1")], p5 = now[F.indexOf("p" + S.pred.horizon)];
@@ -701,7 +707,7 @@
       txt += `<span class="model-line">Model: peluang <strong>${me.drv}</strong> pit dalam ${S.pitPred.horizon} lap ` +
         `<strong>${mine == null ? "—" : pct(mine)}</strong>${mine == null ? "" : ` (${chanceWord(mine)})`}. ` +
         (rivals.length ? `Paling mungkin pit berikutnya: ${rivals.map(([d, p]) => `${d} ${pct(p)}`).join(" · ")}.` : "Tidak ada mobil lain yang kemungkinan pit.") +
-        ` <a class="model-link" href="./model.html?stage=2&race=${encodeURIComponent(S.slug)}&drv=${me.drv}">cara kerja</a></span>`;
+        ` ${modelLink(`./model.html?stage=2&race=${encodeURIComponent(S.slug)}&drv=${me.drv}`, "pit window")}</span>`;
     }
     out.innerHTML = txt;
 
