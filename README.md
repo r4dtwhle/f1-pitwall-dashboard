@@ -44,6 +44,7 @@ Semua komputasi berat ada di [B], [D] dan [F]. Dashboard hanya membaca JSON yang
 | `dashboard/model.html` | Halaman evaluasi kedua model prediksi (Tahap 1 dan Tahap 2) |
 | `dashboard/preview.html` | Halaman cek data sederhana, untuk debugging `replay.json` |
 | `docs/screenshots/` | Screenshot cadangan untuk demo |
+| `docs/presentasi/` | Slide presentasi (PPT) dengan catatan pembicara |
 | `data/` | Hasil pipeline (tidak di-commit, dibuat ulang dengan script) |
 
 ## Sumber data
