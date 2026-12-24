@@ -2,13 +2,14 @@
  *
  * Reads the precomputed replay (etl/build_frames.py or etl/build_frames_spark.py) and plays it back:
  *   replay.json                 frames every TICK seconds + per-lap table + stints + pit stops + race control
- *   analytics/degradation.json  optional: tyre degradation per stint (analytics/tyre_degradation.py)
- *   analytics/pit_analysis.json optional: pit loss per stop (analytics/pit_stops.py)
+ *   analytics/degradation.json  optional: only the method settings are used (analytics/tyre_degradation.py)
+ *   analytics/pit_analysis.json optional: penalties and SC flags per stop (analytics/pit_stops.py)
  *   analytics/lap_predictions.json optional: next-lap prediction per car (ml/lap_time_model.py)
  *   analytics/pit_predictions.json optional: chance each car pits within 3 laps (ml/pit_window_model.py)
  * Everything shown is derived from data up to the current replay time: sector colours, best laps,
- * battles and the pit window never look ahead. The pit window is a scenario from the measured pit
- * loss, not a forecast. The replay is historical data played as a simulated stream, not live.
+ * battles, tyre degradation, pit loss and the pit window never look ahead: anything the analytics
+ * files computed over a whole stint or race is recomputed here from the laps completed so far.
+ * The pit window is a scenario from the measured pit loss, not a forecast. The replay is historical data played as a simulated stream, not live.
  *
  * Races: data/processed/races.json (run_season.py) lists the season; ?race=<slug> picks one.
  * URL options:  ?race=2024_monaco_r   ?file=<path to replay json>   #drv=NOR&t=1200  (followed driver, tick)
@@ -21,6 +22,8 @@
   const DEFAULT_RACE = "2024_mexico_city_r";
   const TRACE_MAX_GAP = 60;           // seconds; larger gaps (lapped cars) are drawn at the bottom edge
   const BATTLE_GAP = 2.5;             // seconds; interval under which a pair is listed as a battle
+  const PIT_LOSS_ASSUMED = 22;        // seconds; used until this race has a measured normal stop
+  const PIT_LOSS_SPREAD = 2.5;        // seconds either side while fewer than 3 stops are measured
   const PACE_SPAN = 5;                // seconds shown right of the fastest lap in the distribution
   // per-lap row layout in replay.json "laps"
   const L = { LAP: 0, END: 1, POS: 2, GAP: 3, TIME: 4, CMP: 5, PIN: 6, POUT: 7, S1: 8, S2: 9, S3: 10, SPD: 11, GREEN: 12 };
@@ -57,7 +60,7 @@
     R: null, frames: [], cur: 0, tick: -1, lapKey: -1, playing: false, speed: 10, last: null,
     sel: null, deg: null, pit: null, colors: {}, bounds: null, tab: "strategy",
     lapIdx: {}, endTicks: {}, gridOrder: [], scRanges: [], lapStartTick: [], rcShown: -1, pitsKey: "",
-    sectorEvents: [], lapEvents: [], timing: null, pitStops: [],
+    sectorEvents: [], lapEvents: [], timing: null, pitStops: [], fitTick: new Map(), legendKey: "",
   };
 
   // ---------------------------------------------------------------- loading
@@ -143,6 +146,7 @@
       : Object.entries(R.laps).flatMap(([drv, rows]) => rows.filter((r) => r[L.PIN] && r[L.END] != null)
         .map((r) => ({ drv, lap: r[L.LAP], tick: r[L.END], lane_s: null, stop_s: null })));
     S.pitStops = [...S.pitStops].sort((a, b) => a.tick - b.tick);
+    fitTyres();
 
     const grid = R.meta.grid || {};
     S.gridOrder = [...R.meta.drivers].sort((a, b) => (grid[a] ?? 99) - (grid[b] ?? 99));
@@ -162,6 +166,32 @@
     S.bounds = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
     readColors();
   }
+
+  /** When each stint's tyres are known. A stop is timed as the car leaves the pit lane, but where the
+   *  timing line crosses the pit lane the new lap (and stint) starts before the tyres are changed:
+   *  until the car is out, keep the old set on it. */
+  function fitTyres() {
+    const byDrv = {};
+    for (const s of S.R.stints) (byDrv[s.drv] ||= []).push(s);
+    for (const [drv, list] of Object.entries(byDrv)) {
+      list.sort((a, b) => a.stint - b.stint);
+      list.forEach((s, k) => {
+        if (!k) { S.fitTick.set(s, 0); return; }
+        const old = list[k - 1], before = S.lapIdx[drv] && S.lapIdx[drv].get(s.lap_start - 1);
+        const from = before && before[L.END] != null ? before[L.END] : 0;
+        const stop = S.pitStops.find((p) => p.drv === drv && Math.abs(p.lap - (s.lap_start - 1)) <= 1);
+        const fit = Math.max(from, stop ? stop.tick : 0);
+        S.fitTick.set(s, fit);
+        for (let i = from; i < Math.min(fit, S.frames.length); i++) {
+          const c = S.frames[i].cars.find((x) => x.drv === drv);
+          if (!c || c.lap < s.lap_start) continue;
+          c.compound = old.compound;
+          c.tyre_age = old.tyre_age_start == null ? null : old.tyre_age_start + c.lap - old.lap_start;
+        }
+      });
+    }
+  }
+  const stintsAt = (i) => S.R.stints.filter((s) => S.fitTick.get(s) <= i);
 
   function readColors() {
     S.colors = {
@@ -226,12 +256,61 @@
     return { rate: (before.v - now.v) / 3, ahead: now.ahead };
   }
   const pitsDone = (drv, i) => S.pitStops.filter((p) => p.drv === drv && p.tick <= i).length;
-  const pitLoss = () => {
-    if (S.pit && S.pit.summary && S.pit.summary.median_pit_loss_s != null) return { v: S.pit.summary.median_pit_loss_s, range: S.pit.summary.pit_loss_range_s, src: "median pit stop normal di balapan ini" };
-    const lanes = S.pitStops.map((p) => p.lane_s).filter((v) => v != null && v < 40);
-    const v = median(lanes) ?? 22;
-    return { v, range: [v - 2.5, v + 2.5], src: "perkiraan dari waktu pit lane" };
-  };
+  const pitInfo = (p) => S.pit && S.pit.stops.find((s) => s.driver === p.drv && s.in_lap === p.lap);
+
+  /** race time lost to a stop, same formula as analytics/pit_stops.py (in-lap + out-lap - 2 x reference
+   *  lap), known once the out-lap is done; the reference uses only laps completed by tick i */
+  function stopLoss(p, i) {
+    const idx = S.lapIdx[p.drv], a = pitInfo(p);
+    if (!idx || !a) return null;
+    const inn = idx.get(p.lap), out = idx.get(p.lap + 1);
+    if (!inn || !out || inn[L.TIME] == null || out[L.TIME] == null || out[L.END] == null || out[L.END] > i) return null;
+    const win = S.pit.method.ref_window_laps, near = [];
+    for (let lap = p.lap - win; lap <= p.lap + win; lap++) {
+      const r = idx.get(lap);
+      if (r && r[L.END] != null && r[L.END] <= i && r[L.GREEN] && !r[L.PIN] && !r[L.POUT] && r[L.TIME] != null) near.push(r[L.TIME]);
+    }
+    return near.length ? inn[L.TIME] + out[L.TIME] - 2 * median(near) : null;
+  }
+
+  /** a stop without a penalty that stood clearly longer than the median of the stops so far */
+  function isSlow(p, i) {
+    const a = pitInfo(p);
+    if (p.stop_s == null || (a && a.penalty_served_s)) return false;
+    if (p.stop_s > 5) return true;
+    const still = S.pitStops.filter((q) => q.tick <= i && q.stop_s != null && !(pitInfo(q) || {}).penalty_served_s).map((q) => q.stop_s);
+    return p.stop_s > median(still) + 2;
+  }
+
+  /** cost of a normal stop as measured up to tick i; an assumption until the first one is complete */
+  function pitLoss(i) {
+    let vals;
+    if (S.pit) {
+      vals = S.pitStops.filter((p) => { const a = pitInfo(p); return p.tick <= i && a && !a.penalty_served_s && !a.under_neutral && !isSlow(p, i); })
+        .map((p) => stopLoss(p, i)).filter((v) => v != null);
+      const mid = median(vals), mad = vals.length ? median(vals.map((v) => Math.abs(v - mid))) * 1.4826 : 0;
+      if (vals.length >= 5 && mad > 0) vals = vals.filter((v) => Math.abs(v - mid) <= 3 * mad);
+    } else vals = S.pitStops.filter((p) => p.tick <= i && p.lane_s != null && p.lane_s < 40).map((p) => p.lane_s);
+    const n = vals.length;
+    if (!n) return { v: PIT_LOSS_ASSUMED, n, range: [PIT_LOSS_ASSUMED - PIT_LOSS_SPREAD, PIT_LOSS_ASSUMED + PIT_LOSS_SPREAD], src: "asumsi awal, belum ada pit stop normal yang terukur" };
+    const v = median(vals);
+    return { v, n, range: n < 3 ? [v - PIT_LOSS_SPREAD, v + PIT_LOSS_SPREAD] : [Math.min(...vals), Math.max(...vals)],
+      src: S.pit ? `median ${n} pit stop normal sejauh ini` : `perkiraan dari waktu pit lane ${n} stop sejauh ini` };
+  }
+
+  /** tyre degradation of a stint from the clean laps completed by tick i, same method as
+   *  analytics/tyre_degradation.py: drop laps far off the rolling median, correct for fuel, fit a line */
+  function degradationAt(stint, i) {
+    const M = (S.deg && S.deg.method) || { fuel_s_per_lap: 0.055, outlier_s: 1.5, min_stint_laps: 8 };
+    const laps = (S.R.laps[stint.drv] || []).filter((r) => r[L.LAP] > 1 && r[L.LAP] >= stint.lap_start && r[L.LAP] <= stint.lap_end
+      && r[L.END] != null && r[L.END] <= i && r[L.GREEN] && !r[L.PIN] && !r[L.POUT] && r[L.TIME] != null);
+    const pts = laps.filter((r, k) => r[L.TIME] <= median(laps.slice(Math.max(0, k - 2), k + 3).map((q) => q[L.TIME])) + M.outlier_s)
+      .map((r) => [r[L.LAP], r[L.TIME] + M.fuel_s_per_lap * (r[L.LAP] - 1)]);
+    const n = pts.length;
+    if (n < M.min_stint_laps) return { n, need: M.min_stint_laps, slope: null };
+    const mx = pts.reduce((t, q) => t + q[0], 0) / n, my = pts.reduce((t, q) => t + q[1], 0) / n;
+    return { n, need: M.min_stint_laps, slope: pts.reduce((t, q) => t + (q[0] - mx) * (q[1] - my), 0) / pts.reduce((t, q) => t + (q[0] - mx) ** 2, 0) };
+  }
 
   // ---------------------------------------------------------------- static parts
   function buildStatic() {
@@ -316,10 +395,8 @@
     $("tab-pace").setAttribute("aria-selected", String(tab === "pace"));
     $("strategy").toggleAttribute("hidden", tab !== "strategy");   // SVG elements have no .hidden property
     $("pace").toggleAttribute("hidden", tab !== "pace");
-    if (tab === "strategy") {
-      const used = [...new Set(S.R.stints.map((s) => s.compound))].sort((a, b) => "SMHIW".indexOf(a) - "SMHIW".indexOf(b));
-      $("strat-legend").innerHTML = used.map((c) => `<span>${tyreDot(c)}${TYRE_NAME[c]}</span>`).join("");
-    } else {
+    S.legendKey = "";
+    if (tab !== "strategy") {
       $("strat-legend").innerHTML = `<span>Titik = satu lap hijau tanpa pit, garis = median, urut posisi saat ini</span>`;
     }
     if (S.tick >= 0) drawStratPanel();
@@ -544,16 +621,16 @@
       if (tr) trend = Math.abs(tr.rate) < 0.05 ? `Stabil ke ${tr.ahead}` : `${tr.rate > 0 ? "Mendekat" : "Menjauh"} ${Math.abs(tr.rate).toFixed(2)} s/lap ke ${tr.ahead}`;
       else if (done >= 4 && intervalAt(drv, done)) trend = `Mobil di depan berganti (${intervalAt(drv, done).ahead})`;
     }
-    const stint = S.R.stints.filter((s) => s.drv === drv && s.lap_start <= Math.max(1, c.lap)).pop();
-    let degText = "—", degSub = "Butuh analytics/tyre_degradation.py";
-    if (S.deg && stint) {
-      const ds = S.deg.stints.find((s) => s.stint_id === `${drv}-${stint.stint}`);
-      if (ds && ds.deg_s_per_lap != null) { degText = fmtGap(ds.deg_s_per_lap, 3) + " s/lap"; degSub = "Seluruh stint ini, dikoreksi bahan bakar"; }
-      else degSub = "Stint terlalu pendek untuk dihitung";
+    const stint = stintsAt(i).filter((s) => s.drv === drv && s.lap_start <= Math.max(1, c.lap)).pop();
+    let degText = "—", degSub = "Belum ada data stint";
+    if (stint) {
+      const d = degradationAt(stint, i);
+      if (d.slope != null) { degText = fmtGap(d.slope, 3) + " s/lap"; degSub = `Dari ${d.n} lap bersih stint ini sejauh ini, dikoreksi bahan bakar`; }
+      else degSub = `Baru ${d.n} dari ${d.need} lap bersih yang dibutuhkan`;
     }
     const stops = S.pitStops.filter((p) => p.drv === drv && p.tick <= i).map((p) => {
-      const a = S.pit && S.pit.stops.find((s) => s.driver === drv && s.in_lap === p.lap);
-      return `Lap ${p.lap}${a ? `: rugi ${fmtNum(a.pit_loss_s)} s${a.penalty_served_s ? ` (penalti ${a.penalty_served_s} s)` : ""}` : ""}`;
+      const a = pitInfo(p), loss = stopLoss(p, i);
+      return `Lap ${p.lap}${loss != null ? `: rugi ${fmtNum(loss)} s` : ""}${a && a.penalty_served_s ? ` (penalti ${a.penalty_served_s} s)` : ""}`;
     });
     let gapText = "Leader";
     if (c.status === "out") gapText = "Out";
@@ -647,28 +724,30 @@
   // ---------------------------------------------------------------- pit stops
   function updatePits(i) {
     const stops = S.pitStops.filter((p) => p.tick <= i);
-    const key = `${stops.length}|${S.sel}`;
+    const normal = pitLoss(i), info = new Map(stops.map((p) => [p, { loss: stopLoss(p, i), slow: isSlow(p, i) }]));
+    // losses and slow flags still move for a few laps after a stop, as more laps are completed
+    const key = `${S.sel}|${normal.v}|${stops.map((p) => `${info.get(p).loss}${info.get(p).slow}`).join()}`;
     if (key === S.pitsKey) return;
     S.pitsKey = key;
     const stintAt = (drv, lap) => S.R.stints.find((s) => s.drv === drv && s.lap_start <= lap && s.lap_end >= lap);
     const nextStint = (drv, lap) => S.R.stints.find((s) => s.drv === drv && s.lap_start > lap);
     $("pits-note").textContent = stops.length
-      ? `${stops.length} stop${S.pit ? ` · median rugi ${fmtNum(S.pit.summary.median_pit_loss_s)} s` : ""}` : "";
+      ? `${stops.length} stop${S.pit && normal.n ? ` · median rugi ${fmtNum(normal.v)} s sejauh ini` : ""}` : "";
     $("pits").tBodies[0].innerHTML = stops.length ? [...stops].reverse().map((p) => {
-      const a = S.pit && S.pit.stops.find((s) => s.driver === p.drv && s.in_lap === p.lap);
+      const a = pitInfo(p), { loss, slow } = info.get(p);
       const before = a ? a.compound_before[0] : (stintAt(p.drv, p.lap) || {}).compound;
       const after = a ? a.compound_after[0] : (nextStint(p.drv, p.lap) || {}).compound;
       const notes = [];
       if (a && a.penalty_served_s) notes.push(`Penalti ${a.penalty_served_s} s`);
-      else if ((a && a.slow_stop) || (p.stop_s != null && p.stop_s > 5)) notes.push("Stop lambat");
-      if (a && a.under_neutral) notes.push("Saat SC/VSC, rugi tidak sebanding");
+      else if (slow) notes.push("Stop lambat");
+      if (a && a.under_neutral && loss != null) notes.push("Saat SC/VSC, rugi tidak sebanding");
       return `<tr data-drv="${p.drv}" class="${p.drv === S.sel ? "is-sel" : ""}">
         <td class="r">${p.lap ?? "–"}</td>
         <td><span class="drv" style="--team:${teamColor(p.drv)}">${p.drv}</span></td>
         <td><span class="tyres">${before ? tyreDot(before) : ""}→${after ? tyreDot(after) : "?"}</span></td>
         <td class="r">${p.stop_s != null ? fmtNum(p.stop_s) + " s" : "—"}</td>
         <td class="r">${p.lane_s != null ? fmtNum(p.lane_s) + " s" : "—"}</td>
-        <td class="r">${a ? fmtNum(a.pit_loss_s) + " s" : "—"}</td>
+        <td class="r">${loss != null ? fmtNum(loss) + " s" : "—"}</td>
         <td>${notes.length ? `<span class="warn">${notes.join(", ")}</span>` : ""}</td></tr>`;
     }).join("") : `<tr class="empty"><td colspan="7">Belum ada pit stop sampai titik ini.</td></tr>`;
   }
@@ -679,7 +758,7 @@
     if (!box.width || !box.height) return;
     svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`); svg.innerHTML = "";
     const me = F.cars.find((c) => c.drv === S.sel);
-    const loss = pitLoss();
+    const loss = pitLoss(S.tick);
     if (!me) { out.textContent = ""; return; }
     if (me.status === "out") { out.textContent = `${me.drv} sudah keluar dari balapan.`; return; }
     if (me.status === "finished") { out.textContent = `${me.drv} sudah finis.`; return; }
@@ -795,7 +874,12 @@
   function drawStrategy() {
     const svg = $("strategy"), box = svg.parentElement.getBoundingClientRect();
     if (!box.width || !box.height) return;
-    const i = Math.floor(S.cur), total = S.R.meta.total_laps;
+    const i = Math.floor(S.cur), total = S.R.meta.total_laps, known = stintsAt(i);
+    const used = [...new Set(known.map((s) => s.compound))].sort((a, b) => "SMHIW".indexOf(a) - "SMHIW".indexOf(b));
+    if (used.join() !== S.legendKey) {   // compounds used so far
+      S.legendKey = used.join();
+      $("strat-legend").innerHTML = used.map((c) => `<span>${tyreDot(c)}${TYRE_NAME[c]}</span>`).join("");
+    }
     const m = { l: 38, r: 8, t: 2, b: 16 }, W = box.width, H = box.height;
     const n = S.gridOrder.length, rh = (H - m.t - m.b) / n;
     const x = (lap) => m.l + (lap / total) * (W - m.l - m.r);
@@ -813,13 +897,13 @@
       const t = svgEl("text", { class: "row-label" + (drv === S.sel ? " is-sel" : ""), x: m.l - 5, y: y + rh * 0.7, "text-anchor": "end" }, svg);
       t.textContent = drv;
       t.addEventListener("click", () => select(drv));
-      for (const s of S.R.stints.filter((s) => s.drv === drv)) {
+      for (const s of known.filter((s) => s.drv === drv)) {
         const a = s.lap_start - 1, b = Math.min(s.lap_end, prog);
         if (b <= a) continue;
         const bw = x(b) - x(a);
         const rect = svgEl("rect", { class: "stint", x: x(a), y: y + rh * 0.16, width: Math.max(1, bw), height: rh * 0.68, rx: 2,
           style: `fill: var(${TYRE_VAR[s.compound] || TYRE_VAR["?"]})` }, svg);
-        svgEl("title", {}, rect).textContent = `${drv} stint ${s.stint}: ${TYRE_NAME[s.compound]}, lap ${s.lap_start}–${s.lap_end}`;
+        svgEl("title", {}, rect).textContent = `${drv} stint ${s.stint}: ${TYRE_NAME[s.compound]}, lap ${s.lap_start}–${Math.min(s.lap_end, Math.max(s.lap_start, Math.ceil(prog)))}`;
         if (bw > 16 && rh > 10) svgEl("text", { class: "stint-label", x: x(a) + 3, y: y + rh * 0.68 }, svg).textContent = s.compound;
       }
     });

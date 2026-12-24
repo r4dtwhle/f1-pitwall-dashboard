@@ -189,8 +189,9 @@ def build_long(spark, laps, location, position, intervals, pit, weather, status_
     cars = (cars.join(first_iv, "driver_number", "left")
             .withColumn("gap_to_leader", F.when(F.col("t_sess") < F.col("iv0"), F.lit(0.0)).otherwise(F.col("gap_to_leader"))))
 
-    pit_iv = pit.select(F.col("driver_number").alias("p_drv"), F.col("t").alias("p_from"),
-                        (F.col("t") + F.coalesce("lane_duration", F.lit(25.0))).alias("p_to"))
+    # OpenF1 stamps a stop when the car leaves the pit lane, so the interval ends at t
+    pit_iv = pit.select(F.col("driver_number").alias("p_drv"),
+                        (F.col("t") - F.coalesce("lane_duration", F.lit(25.0))).alias("p_from"), F.col("t").alias("p_to"))
     in_pit = (cars.select("qid", "driver_number", "t_sess")
               .join(pit_iv, (F.col("driver_number") == F.col("p_drv")) & F.col("t_sess").between(F.col("p_from"), F.col("p_to")))
               .select("qid").distinct().withColumn("pit_now", F.lit(True)))

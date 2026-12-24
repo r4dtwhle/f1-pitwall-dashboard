@@ -13,7 +13,7 @@ Here all cars are resampled onto one shared clock (a tick every TICK_SECONDS):
   position     last known value at that tick (as-of join on /position)
   gap_leader   last known value at that tick (as-of join on /intervals)
   compound     stint that covers the lap the car is on
-  in_pit       tick falls inside [pit entry, pit entry + pit-lane time]
+  in_pit       tick falls inside [pit exit - pit-lane time, pit exit]; OpenF1 stamps a stop at the exit
 
 Run from the project root:  python etl/build_frames.py
 """
@@ -188,9 +188,9 @@ def build_frames(laps, location, position, intervals, pit, weather, status_tl, d
         iv = intervals[intervals["driver_number"] == num].sort_values("t")
         pv = pit[pit["driver_number"] == num]
         in_pit = np.zeros(len(grid), bool)
-        for r in pv.itertuples():
+        for r in pv.itertuples():   # r.t = the car leaves the pit lane (it stands still before r.t)
             lane = r.lane_duration if pd.notna(r.lane_duration) else 25.0
-            in_pit |= (grid >= r.t) & (grid <= r.t + lane)
+            in_pit |= (grid >= r.t - lane) & (grid <= r.t)
         per[num] = dict(
             x=np.interp(grid, loc["t"], loc["x"]), y=np.interp(grid, loc["t"], loc["y"]),
             alive=alive, done=done,
