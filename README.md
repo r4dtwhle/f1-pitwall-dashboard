@@ -128,15 +128,16 @@ Panel:
 |---|---|
 | Track map | Semua mobil bergerak di sirkuit; klik mobil untuk mengikutinya |
 | Timing tower | Posisi, ±grid, ban + umur, jumlah pit, sektor S1–S3, lap terakhir, lap terbaik, gap ke leader, interval ke depan, tren interval 3 lap, speed trap. Ungu = tercepat keseluruhan, hijau = terbaik pribadi, redup = sektor dari lap sebelumnya |
-| Pembalap dipilih | Ringkasan pembalap yang diikuti: posisi, gap, ban, lap terakhir/terbaik, prediksi lap berikutnya dari model (lihat bagian Prediksi), tren, degradasi ban stint ini, pit stop |
+| Pembalap dipilih | Ringkasan pembalap yang diikuti: posisi, gap, ban, lap terakhir/terbaik, prediksi lap berikutnya dari model (lihat bagian Prediksi), tren, degradasi ban stint ini (dihitung dari lap bersih sejauh ini, minimal 8 lap), pit stop |
 | Battle | Pasangan dengan interval di bawah 2,5 s: status (< 1 s, mendekat, stabil, menjauh), tren s/lap, ban kedua mobil, selisih speed trap |
 | Race trace | Gap ke leader per lap, periode Safety Car diarsir |
-| Pit window | Skenario: kalau pembalap dipilih masuk pit sekarang, di posisi berapa ia keluar (pakai biaya pit stop terukur ±22,3 s). Ditambah peluang pit dalam 3 lap dari model Tahap 2 untuk pembalap dipilih dan tiga rival yang paling mungkin pit; mobil dengan peluang ≥ 50% diberi cincin |
+| Pit window | Skenario: kalau pembalap dipilih masuk pit sekarang, di posisi berapa ia keluar (pakai median biaya pit stop normal yang sudah terukur sampai titik replay; sebelum ada, asumsi 22 s). Ditambah peluang pit dalam 3 lap dari model Tahap 2 untuk pembalap dipilih dan tiga rival yang paling mungkin pit; mobil dengan peluang ≥ 50% diberi cincin |
 | Pit stops | Semua pit stop sampai titik replay: ban sebelum → sesudah, waktu diam, waktu pit lane, waktu yang hilang, penalti/stop lambat |
 | Race control | Pesan resmi race control (tanpa DRS dan blue flag) |
 | Strategi & pace | Tab **Stint ban** (strategi semua pembalap) dan **Distribusi lap** (sebaran waktu lap hijau tanpa pit, dengan median) |
 
-Semua angka hanya memakai data sampai detik replay saat itu, jadi tidak ada yang "bocor" dari masa depan.
+Semua angka hanya memakai data sampai detik replay saat itu, jadi tidak ada yang "bocor" dari masa depan. Karena itu
+degradasi dan biaya pit berubah selama replay, lalu mendekati angka akhir di `analytics/`.
 
 Kontrol:
 
