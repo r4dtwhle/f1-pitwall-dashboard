@@ -93,8 +93,23 @@ Pertanyaan:
 - Apa yang membuat Spa-Francorchamps paling murah dan Marina Bay paling mahal? Bandingkan panjang dan batas kecepatan pit lane, dan sebutkan sumbernya.
 - Di sirkuit mana strategi dua stop lebih masuk akal?
 
-> TULIS DI SINI (Juan)
+- **Apa yang membuat Spa-Francorchamps paling murah dan Marina Bay paling mahal? Bandingkan panjang dan batas kecepatan pit lane, dan sebutkan sumbernya.**
+  - **Spa-Francorchamps (17,9 detik — paling murah):**
+    - **Panjang *pit lane* F1:** Sekitar **386 meter** dari garis batas masuk hingga keluar (catatan: panjang gabungan dengan *Endurance Pit Lane* mencapai ~994 m, tetapi F1 hanya menggunakan jalur pit utama).
+    - **Batas kecepatan *pit lane*:** **80 km/jam** (batas standar regulasi F1 FIA; pada seri/sesi tertentu seperti GT dapat diturunkan menjadi 60 km/jam).
+    - **Faktor tata letak:** Jalur *pit lane* Spa memotong langsung tikungan lambat *La Source* (Turn 1) menuju area setelah tikungan sebelum Eau Rouge. Karena mobil di lintasan utama harus mengerem keras dan melambat tajam di *hairpin* La Source, selisih waktu (*delta*) antara lewat lintasan balap dan lewat *pit lane* menjadi sangat kecil (~17,9 detik).
+  - **Marina Bay / Singapore (29,0 detik — paling mahal):**
+    - **Panjang *pit lane*:** Sekitar **400 meter**, dengan jalur masuk dan keluar (*pit entry/exit*) yang memanjang melewati tikungan awal (keluar di sisi kiri Turn 2).
+    - **Batas kecepatan *pit lane*:** **80 km/jam** (secara historis sempat dibatasi 60 km/jam di sirkuit jalan raya yang sempit sebelum dinaikkan FIA menjadi 80 km/jam untuk membuka variasi strategi).
+    - **Faktor tata letak:** Meskipun panjang *pit lane* (~400 m) hanya sedikit lebih panjang dari Spa (~386 m) dan sama-sama memakai batas 80 km/jam, *pit exit* Marina Bay bergabung kembali setelah zona tikungan lambat sementara jalur masuknya panjang dan sempit. Kombinasi kehilangan waktu akselerasi keluar dari kecepatan terbatas serta karakteristik sirkuit jalan raya membuat total rugi waktu pit stop membengkak hingga ~29,0 detik.
+  - **Sumber:** FIA Formula 1 Sporting Regulations & Event Notes (fia.com), PitBrain Circuit Pit Lane Data (pitbrain.ai), serta RacingNews365 (racingnews365.com).
+- **Di sirkuit mana strategi dua stop lebih masuk akal?**
+  Strategi **dua stop (2-stop)** paling masuk akal di sirkuit dengan **biaya pit rendah** (sekitar **17,9–21,3 detik** di bagian atas tabel) yang dikombinasikan dengan **degradasi ban tinggi** dan **peluang menyalip yang baik**, antara lain:
+  - **Spa-Francorchamps (17,9 dtk)**, **Miami (19,4 dtk)**, **Budapest / Hungaroring (19,8 dtk)**, **Melbourne (20,0 dtk)**, **Spielberg / Austria (20,1 dtk)**, **Jeddah (20,7 dtk)**, **Austin (20,9 dtk)**, **Baku (21,1 dtk)**, dan **Suzuka (21,3 dtk)**.
+  - Di sirkuit seperti **Spa**, **Spielberg**, **Austin**, dan **Suzuka**, keuntungan waktu lap dari ban segar mudah menutupi biaya pit ~18–21 detik sekaligus memberi ruang untuk menyalip di trek. Sebaliknya, di sirkuit dengan biaya pit sangat mahal seperti **Marina Bay (29,0 dtk)**, **Imola (27,3 dtk)**, atau **São Paulo (26,9 dtk)**—maupun sirkuit yang sangat sulit menyalip seperti **Monaco (20,1 dtk)**—tim umumnya menghindari strategi 2-stop kecuali terpaksa oleh *Safety Car*.
 
 ## Kesimpulan
 
-> TULIS DI SINI (Juan)
+1. **Degradasi ban menentukan urutan strategi (Mexico City GP 2024):** Ban **Medium** mengalami keausan lebih dari dua kali lipat lebih cepat (**0,080 detik/lap**) dibanding **Hard** (**0,037 detik/lap**), sehingga pola paling rasional adalah **1-stop Medium → Hard** dengan jendela pit terkumpul pada **lap 26–32** untuk mengantisipasi *undercut*.
+2. **Dampak penalti di pit sangat menentukan hasil lomba:** Kasus **VER** di lap 26 menunjukkan penalti 20 detik menggandakan rugi waktu pit stop menjadi **42,8 detik** (vs median normal 22,3 detik) dan menjatuhkan posisinya dari **P3 ke P15**.
+3. **Biaya pit antar sirkuit bervariasi hingga >11 detik:** Dari yang termurah di **Spa-Francorchamps (17,9 detik)** hingga termahal di **Marina Bay (29,0 detik)** akibat perbedaan geometri *pit entry/exit* terhadap tikungan lintasan utama. Karena itu, strategi **2-stop** hanya efektif di sirkuit berbiaya pit rendah dengan degradasi tinggi dan peluang menyalip yang memadai, bukan di sirkuit berbiaya pit tinggi.
